@@ -1,0 +1,115 @@
+//
+//  SignalAnalysis.swift
+//  BinaryStarTests
+//
+
+import Foundation
+@testable import BinaryStar
+
+/// Renders a generator into arrays, in uneven block sizes like real hardware.
+struct Recorder {
+    let sampleRate: Double
+    private(set) var left: [Float] = []
+    private(set) var right: [Float] = []
+    private(set) var generator: BinauralGenerator
+    private var blockIndex = 0
+
+    init(sampleRate: Double) {
+        self.sampleRate = sampleRate
+        generator = BinauralGenerator(sampleRate: sampleRate)
+    }
+
+    mutating func record(_ targets: ToneTargets, seconds: Double) {
+        let blockSizes = [512, 471, 1024, 64, 4096]
+        var remaining = Int((seconds * sampleRate).rounded())
+        var leftBlock = [Float](repeating: .nan, count: 4096)
+        var rightBlock = leftBlock
+        while remaining > 0 {
+            let count = min(remaining, blockSizes[blockIndex % blockSizes.count])
+            generator.render(targets, left: &leftBlock, right: &rightBlock, frameCount: count)
+            left.append(contentsOf: leftBlock[..<count])
+            right.append(contentsOf: rightBlock[..<count])
+            remaining -= count
+            blockIndex += 1
+        }
+    }
+
+    /// Forgets what was recorded but keeps the generator running.
+    mutating func discard() {
+        left.removeAll(keepingCapacity: true)
+        right.removeAll(keepingCapacity: true)
+    }
+}
+
+/// Frequency from the average spacing of upward zero crossings.
+func measuredFrequency(of signal: [Float], sampleRate: Double) -> Double {
+    var first: Double?
+    var last = 0.0
+    var cycles = -1
+    for index in 1..<signal.count where signal[index - 1] < 0 && signal[index] >= 0 {
+        let before = Double(signal[index - 1])
+        let after = Double(signal[index])
+        last = Double(index - 1) + before / (before - after)
+        first = first ?? last
+        cycles += 1
+    }
+    guard let first, cycles > 0 else { return 0 }
+    return Double(cycles) * sampleRate / (last - first)
+}
+
+/// Level of one exact frequency. The signal must last a whole number of
+/// seconds and the frequency must be a whole number of Hz.
+func amplitude(of frequency: Double, in signal: [Float], sampleRate: Double) -> Double {
+    var sine = 0.0
+    var cosine = 0.0
+    for (index, sample) in signal.enumerated() {
+        let angle = 2 * Double.pi * frequency * Double(index) / sampleRate
+        sine += Double(sample) * sin(angle)
+        cosine += Double(sample) * cos(angle)
+    }
+    return 2 * hypot(sine, cosine) / Double(signal.count)
+}
+
+/// The largest sample left after removing one frequency. Near zero means the
+/// signal is that pure tone and nothing else.
+func largestResidual(afterRemoving frequency: Double, from signal: [Float], sampleRate: Double) -> Double {
+    var sine = 0.0
+    var cosine = 0.0
+    for (index, sample) in signal.enumerated() {
+        let angle = 2 * Double.pi * frequency * Double(index) / sampleRate
+        sine += Double(sample) * sin(angle)
+        cosine += Double(sample) * cos(angle)
+    }
+    sine *= 2 / Double(signal.count)
+    cosine *= 2 / Double(signal.count)
+    var largest = 0.0
+    for (index, sample) in signal.enumerated() {
+        let angle = 2 * Double.pi * frequency * Double(index) / sampleRate
+        largest = max(largest, abs(Double(sample) - sine * sin(angle) - cosine * cos(angle)))
+    }
+    return largest
+}
+
+func peak(_ signal: some Sequence<Float>) -> Double {
+    signal.reduce(0) { max($0, Double(abs($1))) }
+}
+
+func rms(_ signal: [Float]) -> Double {
+    sqrt(signal.reduce(0) { $0 + Double($1) * Double($1) } / Double(signal.count))
+}
+
+/// The biggest step between neighboring samples. A click shows up here.
+func largestStep(_ signal: [Float]) -> Double {
+    zip(signal, signal.dropFirst()).reduce(0) { max($0, Double(abs($1.1 - $1.0))) }
+}
+
+/// The biggest change in slope. This catches smaller clicks than
+/// `largestStep`, because a smooth wave changes slope very slowly.
+func largestBend(_ signal: [Float]) -> Double {
+    var largest = 0.0
+    for index in 2..<signal.count {
+        let bend = Double(signal[index]) - 2 * Double(signal[index - 1]) + Double(signal[index - 2])
+        largest = max(largest, abs(bend))
+    }
+    return largest
+}

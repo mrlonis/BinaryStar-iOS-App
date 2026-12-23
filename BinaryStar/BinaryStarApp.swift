@@ -9,9 +9,11 @@ import SwiftUI
 
 @main
 struct BinaryStarApp: App {
+    @State private var player = Player()
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            ContentView(player: player)
         }
     }
 }

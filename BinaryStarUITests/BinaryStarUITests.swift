@@ -13,18 +13,26 @@ struct BinaryStarUITests {
     let app = XCUIApplication()
 
     init() {
-        // UI tests must launch the application that they test.
         app.launch()
     }
 
-    @Test func example() {
-        // Use APIs like `#expect(...)` to check expected conditions.
+    @Test func rapidTappingEndsInTheRightState() async throws {
+        let button = app.buttons["playButton"]
+        try #require(button.waitForExistence(timeout: 10))
+        #expect(button.label == "Play", "Nothing plays on launch")
 
-        // XCUIAutomation Documentation
-        // https://developer.apple.com/documentation/xcuiautomation
+        // Fixed coordinates skip the wait for the screen to settle, so the taps are fast.
+        let center = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: button.frame.midX, dy: button.frame.midY))
+        for _ in 0..<7 { center.tap() }
+        #expect(button.wait(for: \.label, toEqual: "Pause", timeout: 2), "An odd number of taps leaves it playing")
+        try await Task.sleep(for: .seconds(2))
+        #expect(button.label == "Pause", "It keeps playing")
 
-        // Swift Testing Documentation
-        // https://developer.apple.com/documentation/testing
+        for _ in 0..<3 { center.tap() }
+        #expect(button.wait(for: \.label, toEqual: "Play", timeout: 2), "It ends paused")
+        try await Task.sleep(for: .seconds(2))
+        #expect(button.label == "Play")
+        #expect(app.state == .runningForeground)
     }
-
 }
