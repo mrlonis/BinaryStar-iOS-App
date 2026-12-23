@@ -1,0 +1,101 @@
+//
+//  WaveDisplay.swift
+//  BinaryStar
+//
+
+import SwiftUI
+
+/// The left, right, and combined waves, drawn from edge to edge.
+struct WaveDisplay: View {
+    let traces: WaveTraces
+    let isPlaying: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var scroller = Scroller()
+
+    var body: some View {
+        let isMoving = isPlaying && !reduceMotion && scenePhase == .active
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !isMoving)) { timeline in
+            let scroll = scroller.scroll(at: timeline.date, isMoving: isMoving, showing: traces)
+            VStack(alignment: .leading, spacing: 6) {
+                trace("Left ear", height: 26) { context, size in
+                    drawTone(cycles: traces.leftCycles, phase: scroll.left, in: context, size: size)
+                }
+                trace("Right ear", height: 26) { context, size in
+                    drawTone(cycles: traces.rightCycles, phase: scroll.right, in: context, size: size)
+                }
+                trace("Combined, one second", height: 44) { context, size in
+                    drawCombined(scroll, in: context, size: size)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Left ear, right ear, and combined waves")
+        .accessibilityValue(traces.spokenSummary)
+        .accessibilityAddTraits(.isImage)
+    }
+
+    private func trace(
+        _ title: String,
+        height: CGFloat,
+        draw: @escaping (GraphicsContext, CGSize) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, ContentView.margin)
+            Canvas { context, size in draw(context, size) }
+                .frame(height: height)
+        }
+    }
+
+    private func drawTone(cycles: Double, phase: Double, in context: GraphicsContext, size: CGSize) {
+        let path = line(in: size) { WaveTraces.wave(at: $0, cycles: cycles, phase: phase) }
+        context.stroke(path, with: .color(.accentColor), lineWidth: 1.5)
+    }
+
+    private func drawCombined(_ scroll: WaveScroll, in context: GraphicsContext, size: CGSize) {
+        let top = line(in: size) { traces.envelope(at: $0, phase: scroll.swells) }
+        var band = top
+        // Mirrors the top edge to close the shape.
+        band.addPath(top, transform: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -size.height))
+        let wave = line(in: size) { position in
+            traces.envelope(at: position, phase: scroll.swells)
+                * WaveTraces.wave(at: position, cycles: WaveTraces.innerCycles, phase: scroll.inner)
+        }
+        context.stroke(wave, with: .color(.accentColor.opacity(0.6)), lineWidth: 1)
+        context.stroke(band, with: .color(.accentColor), lineWidth: 1.5)
+    }
+
+    /// Plots heights from -1 to 1 across the full width.
+    private func line(in size: CGSize, height: (Double) -> Double) -> Path {
+        let inset = 1.0
+        let middle = size.height / 2
+        return Path { path in
+            for x in stride(from: 0, through: size.width, by: 0.5) {
+                let point = CGPoint(x: x, y: middle - height(x / size.width) * (middle - inset))
+                if x == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+        }
+    }
+
+    /// Remembers the scroll position between frames.
+    private final class Scroller {
+        private var scroll = WaveScroll()
+        private var lastDate: Date?
+
+        func scroll(at date: Date, isMoving: Bool, showing traces: WaveTraces) -> WaveScroll {
+            guard isMoving else {
+                lastDate = nil
+                return scroll
+            }
+            // The cap keeps a long gap between frames from causing a leap.
+            let elapsed = lastDate.map { date.timeIntervalSince($0) } ?? 0
+            scroll.advance(by: min(max(elapsed, 0), 0.1), showing: traces)
+            lastDate = date
+            return scroll
+        }
+    }
+}

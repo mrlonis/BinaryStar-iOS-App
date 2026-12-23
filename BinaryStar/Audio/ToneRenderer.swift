@@ -12,11 +12,18 @@ import AVFAudio
 /// render closure that inherited that would crash on the audio thread.
 nonisolated final class ToneRenderer {
     private let controls: ToneControls
-    private var generator: BinauralGenerator
+    // Swift normally checks at run time that nothing else is using a property.
+    // Only one thread uses these, and that check may allocate on its first use.
+    @exclusivity(unchecked) private var generator: BinauralGenerator
+    @exclusivity(unchecked) private var timerNumber: UInt64
 
     private init(controls: ToneControls, sampleRate: Double) {
         self.controls = controls
         generator = BinauralGenerator(sampleRate: sampleRate)
+        // Carries on a countdown that an earlier engine began. The number comes
+        // first, so that a restart between these two lines is noticed later.
+        timerNumber = controls.timer.number
+        generator.timeRemaining = controls.timeRemaining
     }
 
     /// A stereo source that starts silent and follows `controls`.
@@ -44,13 +51,25 @@ nonisolated final class ToneRenderer {
               let right = rightData?.assumingMemoryBound(to: Float.self)
         else { return kAudioUnitErr_FormatNotSupported }
 
+        let timer = controls.timer
+        if timer.number != timerNumber {
+            timerNumber = timer.number
+            generator.timeRemaining = timer.length
+        }
+
         let command = controls.command
         if command.action == .cut { generator.cut() }
         generator.render(controls.targets(for: command), left: left, right: right, frameCount: frameCount)
 
+        controls.reportProgress(
+            timeRemaining: generator.timeRemaining,
+            wakeAmount: generator.wakeAmount,
+            timerNumber: timerNumber
+        )
+        // While playing, this only happens once a timed session has finished.
         if generator.isSilent {
             isSilence.pointee = true
-            if command.action != .play { controls.reportSilence(after: command) }
+            controls.reportSilence(after: command)
         }
         return noErr
     }

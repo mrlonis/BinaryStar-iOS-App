@@ -99,6 +99,15 @@ actor AudioEngineHost {
         engine = nil
     }
 
+    /// Ends the session for good after the timer runs out.
+    func finish() {
+        guard controls.command.action != .play else { return }
+        stopNow()
+        // Leaves out `notifyOthersOnDeactivation` on purpose. That would let
+        // music start again after someone has fallen asleep.
+        try? AVAudioSession.sharedInstance().setActive(false)
+    }
+
     func noteOutputChange() {
         outputPorts = OutputRoute.currentPorts
     }

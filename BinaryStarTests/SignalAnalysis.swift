@@ -11,7 +11,7 @@ struct Recorder {
     let sampleRate: Double
     private(set) var left: [Float] = []
     private(set) var right: [Float] = []
-    private(set) var generator: BinauralGenerator
+    var generator: BinauralGenerator
     private var blockIndex = 0
 
     init(sampleRate: Double) {
@@ -96,6 +96,12 @@ func peak(_ signal: some Sequence<Float>) -> Double {
 
 func rms(_ signal: [Float]) -> Double {
     sqrt(signal.reduce(0) { $0 + Double($1) * Double($1) } / Double(signal.count))
+}
+
+/// Levels over time: the loudest sample in each block of this many seconds.
+func levels(_ signal: [Float], every seconds: Double, sampleRate: Double) -> [Double] {
+    let length = Int(seconds * sampleRate)
+    return stride(from: 0, to: signal.count - length + 1, by: length).map { peak(signal[$0..<($0 + length)]) }
 }
 
 /// The biggest step between neighboring samples. A click shows up here.

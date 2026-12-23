@@ -10,7 +10,7 @@ import Testing
 private let sampleRates = [44_100.0, 48_000.0]
 
 private func tones(_ left: Double, _ right: Double, noise: Double = 0, playing: Bool = true) -> ToneTargets {
-    ToneTargets(leftFrequency: left, rightFrequency: right, noiseLevel: noise, isPlaying: playing)
+    ToneTargets(tones: TonePair(left: left, right: right), noiseLevel: noise, isPlaying: playing)
 }
 
 struct ToneTests {

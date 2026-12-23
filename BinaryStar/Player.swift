@@ -3,31 +3,63 @@
 //  BinaryStar
 //
 
+import AVFAudio
 import Observation
+import UIKit
 
 /// Playback state for the interface, and the app's response to audio events.
 @Observable
 final class Player {
-    let leftFrequency = 200.0
-    let rightFrequency = 206.0
-    let noiseLevel = 0.2
+    var settings: Settings {
+        didSet {
+            guard settings != oldValue else { return }
+            controls.apply(settings)
+            if settings.timerMinutes != oldValue.timerMinutes {
+                controls.restartTimer(length: settings.sessionLength)
+            }
+            settings.save(to: defaults)
+            refreshProgress()
+            updateNowPlayingSoon()
+        }
+    }
 
     /// What the person asked for. The sound follows it with a short fade.
     private(set) var isPlaying = false
     private(set) var errorMessage: String?
+    private(set) var hints: [OutputHint] = []
 
-    @ObservationIgnored private let controls: ToneControls
+    /// Rounded up, so the display reaches zero exactly at the end. Nil when the timer is off.
+    private(set) var secondsRemaining: Int?
+    /// The tones being heard. They differ from the settings only near a Wake ending.
+    private(set) var liveTones: TonePair
+
+    var beat: Beat {
+        Beat(left: liveTones.left, right: liveTones.right)
+    }
+
+    /// Whether a countdown is under way, including while it's paused.
+    var isTimerRunning: Bool {
+        guard let secondsRemaining else { return false }
+        return isPlaying || Double(secondsRemaining) < settings.sessionLength
+    }
+
+    @ObservationIgnored let controls: ToneControls
+    @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let engine: AudioEngineHost
     @ObservationIgnored private var events: AudioSessionEvents?
+    @ObservationIgnored private var nowPlaying: NowPlaying?
+    @ObservationIgnored private var isOnLockScreen = false
     @ObservationIgnored private var resumesAfterInterruption = false
+    @ObservationIgnored private var progressTask: Task<Void, Never>?
+    @ObservationIgnored private var nowPlayingTask: Task<Void, Never>?
 
-    init() {
-        let controls = ToneControls(
-            leftFrequency: leftFrequency,
-            rightFrequency: rightFrequency,
-            noiseLevel: noiseLevel
-        )
+    init(defaults: UserDefaults = .standard) {
+        let settings = Settings(from: defaults)
+        let controls = ToneControls(settings)
+        self.defaults = defaults
+        self.settings = settings
         self.controls = controls
+        liveTones = settings.tones
         engine = AudioEngineHost(controls: controls)
         events = AudioSessionEvents { [weak self] event in
             // Silence the output right here on the notification's own thread.
@@ -35,13 +67,23 @@ final class Player {
             if event == .outputChanged(mustPause: true) { controls.send(.cut) }
             Task { @MainActor in self?.handle(event) }
         }
+        nowPlaying = NowPlaying(
+            play: { [weak self] in self?.play() },
+            pause: { [weak self] in self?.pause() },
+            toggle: { [weak self] in self?.togglePlayback() }
+        )
+        refreshProgress()
+        refreshHints()
     }
+
+    // MARK: - Playback
 
     func togglePlayback() {
         if isPlaying { pause() } else { play() }
     }
 
     func play() {
+        guard !isPlaying else { return }
         start(automatic: false)
     }
 
@@ -50,7 +92,18 @@ final class Player {
         guard isPlaying else { return }
         isPlaying = false
         controls.send(.stop)
-        Task { await engine.stopAfterFade() }
+        progressTask?.cancel()
+        updateNowPlaying()
+        Task {
+            await engine.stopAfterFade()
+            refreshProgress()
+        }
+    }
+
+    func resetTimer() {
+        controls.restartTimer(length: settings.sessionLength)
+        refreshProgress()
+        updateNowPlaying()
     }
 
     private func start(automatic: Bool) {
@@ -58,6 +111,9 @@ final class Player {
         errorMessage = nil
         isPlaying = true
         let command = controls.send(.play)
+        followProgress()
+        isOnLockScreen = true
+        updateNowPlaying()
         Task {
             do {
                 if try await engine.start(automatic: automatic) == .headphonesGone,
@@ -69,6 +125,7 @@ final class Player {
                 stopImmediately()
                 errorMessage = "Audio couldn’t start. Another app may be using it, such as a phone call."
             }
+            refreshHints()
         }
     }
 
@@ -76,7 +133,85 @@ final class Player {
     private func stopImmediately() {
         isPlaying = false
         controls.send(.cut)
+        progressTask?.cancel()
+        refreshProgress()
+        updateNowPlaying()
         Task { await engine.stopNow() }
+    }
+
+    // MARK: - Timer
+
+    /// The audio thread runs the timer. This only copies its progress to the
+    /// screen, and tidies up after the sound has ended by itself.
+    private func followProgress() {
+        progressTask?.cancel()
+        progressTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled, let self else { return }
+                if controls.hasFinishedSession {
+                    finishSession()
+                    return
+                }
+                refreshProgress()
+            }
+        }
+    }
+
+    private func finishSession() {
+        isPlaying = false
+        controls.send(.cut)
+        controls.restartTimer(length: settings.sessionLength)
+        refreshProgress()
+        isOnLockScreen = false
+        nowPlayingTask?.cancel()
+        nowPlaying?.clear()
+        Task { await engine.finish() }
+    }
+
+    private func refreshProgress() {
+        let remaining = controls.timeRemaining
+        let seconds = remaining.isFinite ? Int(remaining.rounded(.up)) : nil
+        // While playing, the audio thread knows best, because it may be gliding.
+        let wakeAmount = isPlaying ? controls.wakeAmount : settings.ending.wakeAmount(remaining: remaining)
+        let tones = settings.tones.moved(toWakeBy: wakeAmount)
+        if secondsRemaining != seconds { secondsRemaining = seconds }
+        if liveTones != tones { liveTones = tones }
+    }
+
+    // MARK: - Lock screen
+
+    private func updateNowPlaying() {
+        nowPlayingTask?.cancel()
+        guard isOnLockScreen else { return }
+        let remaining = controls.timeRemaining
+        nowPlaying?.show(
+            NowPlaying.Info(
+                beat: Beat(left: settings.leftFrequency, right: settings.rightFrequency),
+                isPlaying: isPlaying,
+                timer: remaining.isFinite ? (settings.sessionLength, remaining) : nil
+            )
+        )
+    }
+
+    /// Waits for a slider to settle, so that dragging doesn't flood the system with updates.
+    private func updateNowPlayingSoon() {
+        nowPlayingTask?.cancel()
+        nowPlayingTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            self?.updateNowPlaying()
+        }
+    }
+
+    // MARK: - Audio events
+
+    func refreshHints() {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map {
+            OutputHint.Output(port: $0.portType, isSpatialAudioEnabled: $0.isSpatialAudioEnabled)
+        }
+        let newHints = OutputHint.hints(for: outputs, isMonoAudioOn: UIAccessibility.isMonoAudioEnabled)
+        if hints != newHints { hints = newHints }
     }
 
     func handle(_ event: AudioSessionEvent) {
@@ -91,11 +226,14 @@ final class Player {
             resumesAfterInterruption = false
             if shouldResume { start(automatic: true) }
 
-        case .outputChanged(mustPause: true):
-            if isPlaying { stopImmediately() }
-
-        case .outputChanged(mustPause: false):
-            if isPlaying { Task { await engine.noteOutputChange() } }
+        case .outputChanged(let mustPause):
+            refreshHints()
+            guard isPlaying else { return }
+            if mustPause {
+                stopImmediately()
+            } else {
+                Task { await engine.noteOutputChange() }
+            }
 
         case .engineConfigurationChanged:
             if isPlaying { start(automatic: true) }

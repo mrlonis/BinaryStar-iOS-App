@@ -1,0 +1,95 @@
+//
+//  TimerControl.swift
+//  BinaryStar
+//
+
+import SwiftUI
+
+/// Sets the session timer, chooses how it ends, and shows the time left.
+struct TimerControl: View {
+    let player: Player
+    @Binding var minutes: Int
+    @Binding var ending: SessionEnding
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        VStack(spacing: 8) {
+            // Side by side at ordinary text sizes, and stacked at large ones.
+            let layout = dynamicTypeSize >= .xxLarge
+                ? AnyLayout(VStackLayout(alignment: .leading))
+                : AnyLayout(HStackLayout())
+            layout {
+                status
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                lengthPicker
+            }
+
+            if minutes > 0 {
+                // The text in a segmented control doesn't grow, so large sizes get a menu.
+                if dynamicTypeSize.isAccessibilitySize {
+                    endingPicker
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    endingPicker.pickerStyle(.segmented)
+                }
+
+                Text(explanation)
+                    .accessibilityIdentifier("Timer explanation")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private var status: some View {
+        HStack(spacing: 12) {
+            Text("Timer")
+                .foregroundStyle(.secondary)
+            if let seconds = player.secondsRemaining, player.isTimerRunning {
+                let time = Duration.seconds(seconds)
+                Text("\(time.formatted(.time(pattern: .minuteSecond))) left")
+                    .monospacedDigit()
+                    .accessibilityLabel("\(time.formatted(.units(allowed: [.minutes, .seconds], width: .wide))) left")
+                    .accessibilityIdentifier("Time left")
+                if !player.isPlaying {
+                    Button("Reset", action: player.resetTimer)
+                        .accessibilityLabel("Reset timer")
+                }
+            }
+        }
+        .font(.subheadline)
+    }
+
+    private var lengthPicker: some View {
+        Picker("Timer", selection: $minutes) {
+            ForEach(Settings.timerOptions, id: \.self) { option in
+                Text(option == 0 ? "Off" : "\(option) min")
+                    .accessibilityLabel(option == 0 ? "Off" : "\(option) minutes")
+                    .tag(option)
+            }
+        }
+        .pickerStyle(.menu)
+        .accessibilityIdentifier("Timer length")
+    }
+
+    private var endingPicker: some View {
+        Picker("When the timer ends", selection: $ending) {
+            Text("Sleep").tag(SessionEnding.sleep)
+            Text("Wake").tag(SessionEnding.wake)
+        }
+        .accessibilityIdentifier("Timer ending")
+    }
+
+    private var explanation: String {
+        switch ending {
+        case .sleep:
+            "Fades to silence over the last 2 minutes."
+        case .wake where player.settings.tones.atWake == player.settings.tones:
+            "Fades out over the last 10 seconds. The beat is already 16 Hz or faster."
+        case .wake:
+            "Widens the beat to 16 Hz over the last 3 minutes, then fades out."
+        }
+    }
+}

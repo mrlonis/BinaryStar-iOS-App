@@ -4,10 +4,12 @@
 //
 
 import AVFAudio
+import UIKit
 
 nonisolated enum AudioSessionEvent: Equatable, Sendable {
     case interruptionBegan
     case interruptionEnded(shouldResume: Bool)
+    /// The output, or an accessibility or Spatial Audio setting that affects it, changed.
     case outputChanged(mustPause: Bool)
     /// The engine stopped itself because the output's sample rate or channels changed.
     case engineConfigurationChanged
@@ -27,6 +29,12 @@ nonisolated final class AudioSessionEvents {
         self.handler = handler
         observeInterruptions()
         observe(AVAudioSession.routeChangeNotification, Self.routeChange)
+        for name in [
+            AVAudioSession.spatialPlaybackCapabilitiesChangedNotification,
+            UIAccessibility.monoAudioStatusDidChangeNotification,
+        ] {
+            observe(name) { _ in .outputChanged(mustPause: false) }
+        }
         observe(.AVAudioEngineConfigurationChange) { _ in .engineConfigurationChanged }
         observe(AVAudioSession.mediaServicesWereResetNotification) { _ in .mediaServicesReset }
     }

@@ -8,7 +8,9 @@ import Testing
 @testable import BinaryStar
 
 private func makeControls(noise: Double = 0) -> ToneControls {
-    ToneControls(leftFrequency: 200, rightFrequency: 206, noiseLevel: noise)
+    var settings = Settings()
+    settings.noiseLevel = noise
+    return ToneControls(settings)
 }
 
 /// Runs the app's real source node through a real `AVAudioEngine` that renders
@@ -101,6 +103,64 @@ struct AudioEngineTests {
         controls.send(.cut)
         let (left, right) = try offline.render(seconds: 0.1)
         #expect(peak(left) == 0 && peak(right) == 0)
+    }
+}
+
+struct TimerAcrossEnginesTests {
+    /// A new output device means a new engine, often at another sample rate.
+    @Test func countdownCarriesOnInANewEngine() throws {
+        var settings = Settings()
+        settings.timerMinutes = 10
+        let controls = ToneControls(settings)
+        controls.send(.play)
+
+        let first = try OfflineEngine(controls: controls, sampleRate: 48_000)
+        _ = try first.render(seconds: 3)
+        #expect(abs(controls.timeRemaining - 597) < 0.001)
+
+        let second = try OfflineEngine(controls: controls, sampleRate: 44_100)
+        _ = try second.render(seconds: 3)
+        #expect(abs(controls.timeRemaining - 594) < 0.001)
+
+        controls.restartTimer(length: 1_200)
+        #expect(controls.timeRemaining == 1_200)
+        _ = try second.render(seconds: 1)
+        #expect(abs(controls.timeRemaining - 1_199) < 0.001)
+    }
+
+    @Test func finishingIsReportedOnlyWhenTheTimerRunsOut() throws {
+        let controls = makeControls()
+        let offline = try OfflineEngine(controls: controls, sampleRate: 48_000)
+        controls.restartTimer(length: 1)
+        controls.send(.play)
+        _ = try offline.render(seconds: 0.9)
+        #expect(!controls.hasFinishedSession)
+        _ = try offline.render(seconds: 0.2)
+        #expect(controls.hasFinishedSession && controls.timeRemaining == 0)
+        #expect(try peak(offline.render(seconds: 1).left) == 0)
+
+        controls.restartTimer(length: 5)
+        controls.send(.play)
+        #expect(!controls.hasFinishedSession)
+        _ = try offline.render(seconds: 2)
+        #expect(!controls.hasFinishedSession)
+    }
+}
+
+struct OutputHintTests {
+    private func hints(_ port: AVAudioSession.Port, spatial: Bool = false, mono: Bool = false) -> [OutputHint] {
+        OutputHint.hints(for: [.init(port: port, isSpatialAudioEnabled: spatial)], isMonoAudioOn: mono)
+    }
+
+    @Test func hintsMatchTheOutput() {
+        #expect(hints(.builtInSpeaker) == [.speaker])
+        #expect(hints(.builtInSpeaker, spatial: true) == [.speaker])
+        #expect(hints(.airPlay) == [.airPlay])
+        #expect(hints(.headphones) == [])
+        #expect(hints(.bluetoothA2DP) == [], "It could be a speaker, but iOS can't tell")
+        #expect(hints(.bluetoothA2DP, spatial: true) == [.spatialAudio])
+        #expect(hints(.headphones, mono: true) == [.monoAudio])
+        #expect(hints(.builtInSpeaker, mono: true) == [.speaker, .monoAudio])
     }
 }
 

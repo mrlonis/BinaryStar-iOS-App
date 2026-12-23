@@ -7,44 +7,62 @@
 
 import SwiftUI
 
-/// A bare screen for listening tests. The real interface comes next.
 struct ContentView: View {
-    let player: Player
+    @Bindable var player: Player
+
+    static let margin = 24.0
+
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        VStack(spacing: 40) {
-            HStack(spacing: 48) {
-                frequency("Left", player.leftFrequency)
-                frequency("Right", player.rightFrequency)
-            }
+        ScrollView {
+            VStack(spacing: 12) {
+                BeatReadout(beat: player.beat)
 
-            Button(action: player.togglePlayback) {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 44))
-                    .frame(width: 120, height: 120)
-                    .background(.tint.opacity(0.25), in: .circle)
-            }
-            .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
-            .accessibilityIdentifier("playButton")
+                WaveDisplay(
+                    traces: WaveTraces(left: player.liveTones.left, right: player.liveTones.right),
+                    isPlaying: player.isPlaying
+                )
+                .padding(.horizontal, -Self.margin)
 
-            if let message = player.errorMessage {
-                Text(message)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                FrequencySelector(title: "Left ear", frequency: $player.settings.leftFrequency)
+                FrequencySelector(title: "Right ear", frequency: $player.settings.rightFrequency)
+                NoiseSlider(level: $player.settings.noiseLevel)
+                TimerControl(
+                    player: player,
+                    minutes: $player.settings.timerMinutes,
+                    ending: $player.settings.ending
+                )
+
+                if let message = player.errorMessage {
+                    note(message, symbol: "exclamationmark.triangle")
+                }
+                ForEach(player.hints, id: \.self) { hint in
+                    note(hint.message, symbol: hint == .monoAudio ? "ear" : "headphones")
+                }
             }
+            .padding(.horizontal, Self.margin)
+            .padding(.vertical, 8)
         }
-        .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scrollBounceBehavior(.basedOnSize)
+        // Stays in reach at every text size while the rest scrolls.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            PlayButton(isPlaying: player.isPlaying, action: player.togglePlayback)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity)
+                .background(.black)
+        }
         .background(.black)
-        .tint(.indigo)
+        .preferredColorScheme(.dark)
+        // Catches anything that changed while the app was suspended.
+        .onChange(of: scenePhase) { if scenePhase == .active { player.refreshHints() } }
     }
 
-    private func frequency(_ ear: String, _ value: Double) -> some View {
-        VStack {
-            Text(ear).foregroundStyle(.secondary)
-            Text("\(value.formatted()) Hz").font(.title2.monospacedDigit())
-        }
-        .accessibilityElement(children: .combine)
+    private func note(_ text: String, symbol: String) -> some View {
+        Label(text, systemImage: symbol)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -5,7 +5,7 @@
 
 import Synchronization
 
-/// Carries settings from the app to the audio thread, and one answer back.
+/// Carries settings from the app to the audio thread, and its progress back.
 ///
 /// The audio thread must never wait, so everything here is a lock-free atomic.
 nonisolated final class ToneControls: Sendable {
@@ -33,14 +33,66 @@ nonisolated final class ToneControls: Sendable {
     private let leftFrequency: Atomic<Double>
     private let rightFrequency: Atomic<Double>
     private let noiseLevel: Atomic<Double>
+    private let ending: Atomic<SessionEnding>
+    /// The time a restarted timer counts down from. Infinite when it's off.
+    private let sessionLength: Atomic<Double>
+    /// Goes up with every restart, so that both sides know which countdown a
+    /// time belongs to.
+    private let timerNumber = Atomic<UInt64>(0)
+    private let reportedTimerNumber = Atomic<UInt64>(0)
+    private let reportedTimeRemaining: Atomic<Double>
+    private let reportedWakeAmount = Atomic<Double>(0)
     private let commandBits = Atomic<UInt64>(0)
     private let silencedCommandBits = Atomic<UInt64>(0)
 
-    init(leftFrequency: Double, rightFrequency: Double, noiseLevel: Double) {
-        self.leftFrequency = Atomic(leftFrequency)
-        self.rightFrequency = Atomic(rightFrequency)
-        self.noiseLevel = Atomic(noiseLevel)
+    init(_ settings: Settings) {
+        leftFrequency = Atomic(settings.leftFrequency)
+        rightFrequency = Atomic(settings.rightFrequency)
+        noiseLevel = Atomic(settings.noiseLevel)
+        ending = Atomic(settings.ending)
+        sessionLength = Atomic(settings.sessionLength)
+        reportedTimeRemaining = Atomic(settings.sessionLength)
     }
+
+    func apply(_ settings: Settings) {
+        leftFrequency.store(settings.leftFrequency, ordering: .relaxed)
+        rightFrequency.store(settings.rightFrequency, ordering: .relaxed)
+        noiseLevel.store(settings.noiseLevel, ordering: .relaxed)
+        ending.store(settings.ending, ordering: .relaxed)
+    }
+
+    // MARK: - Timer
+
+    /// Starts the countdown again from a new length, in seconds.
+    func restartTimer(length: Double) {
+        sessionLength.store(length, ordering: .relaxed)
+        timerNumber.wrappingAdd(1, ordering: .releasing)
+    }
+
+    /// Seconds of playing left in the current countdown.
+    var timeRemaining: Double {
+        hasProgress
+            ? reportedTimeRemaining.load(ordering: .relaxed)
+            : sessionLength.load(ordering: .relaxed)
+    }
+
+    /// How far the tones have moved toward the Wake beat, from 0 to 1.
+    var wakeAmount: Double {
+        hasProgress ? reportedWakeAmount.load(ordering: .relaxed) : 0
+    }
+
+    /// Whether the audio thread has begun the current countdown.
+    var hasProgress: Bool {
+        reportedTimerNumber.load(ordering: .acquiring) == timerNumber.load(ordering: .acquiring)
+    }
+
+    /// Whether the timer ran out while playing and the sound has ended.
+    var hasFinishedSession: Bool {
+        let command = command
+        return command.action == .play && isSilent(after: command)
+    }
+
+    // MARK: - Commands
 
     var command: Command {
         Command(bits: commandBits.load(ordering: .acquiring))
@@ -71,14 +123,29 @@ nonisolated final class ToneControls: Sendable {
 
     func targets(for command: Command) -> ToneTargets {
         ToneTargets(
-            leftFrequency: leftFrequency.load(ordering: .relaxed),
-            rightFrequency: rightFrequency.load(ordering: .relaxed),
+            tones: TonePair(
+                left: leftFrequency.load(ordering: .relaxed),
+                right: rightFrequency.load(ordering: .relaxed)
+            ),
             noiseLevel: noiseLevel.load(ordering: .relaxed),
+            ending: ending.load(ordering: .relaxed),
             isPlaying: command.action == .play
         )
     }
 
     func reportSilence(after command: Command) {
         silencedCommandBits.store(command.bits, ordering: .releasing)
+    }
+
+    /// The latest countdown's number and length.
+    var timer: (number: UInt64, length: Double) {
+        let number = timerNumber.load(ordering: .acquiring)
+        return (number, sessionLength.load(ordering: .relaxed))
+    }
+
+    func reportProgress(timeRemaining: Double, wakeAmount: Double, timerNumber: UInt64) {
+        reportedTimeRemaining.store(timeRemaining, ordering: .relaxed)
+        reportedWakeAmount.store(wakeAmount, ordering: .relaxed)
+        reportedTimerNumber.store(timerNumber, ordering: .releasing)
     }
 }

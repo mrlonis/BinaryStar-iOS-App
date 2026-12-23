@@ -7,14 +7,16 @@ import Darwin
 
 /// What the generator should be producing. Changes are always smoothed.
 nonisolated struct ToneTargets: Equatable, Sendable {
-    var leftFrequency = 200.0
-    var rightFrequency = 206.0
+    var tones = TonePair(left: 200, right: 206)
     /// 0 to 1.
     var noiseLevel = 0.2
+    /// Only matters while the generator has a time limit.
+    var ending = SessionEnding.sleep
     var isPlaying = false
 }
 
-/// Fills plain buffers with one tone per ear plus pink noise.
+/// Fills plain buffers with one tone per ear plus pink noise, and runs the
+/// session timer by counting the samples it plays.
 ///
 /// Knows nothing about `AVAudioEngine`, so tests can render from it directly.
 /// `render` runs on the real-time audio thread: it must not lock, allocate, log,
@@ -33,6 +35,15 @@ nonisolated struct BinauralGenerator {
     static var fadeInDuration: Double { 1.5 }
     static var fadeOutDuration: Double { 0.5 }
     static var smoothingDuration: Double { 0.05 }
+    /// The least time the ending's volume or beat may take to cross its whole
+    /// range. Normal endings are far slower than this. It matters when the timer
+    /// changes partway through one, which would otherwise be a sudden jump.
+    static var sessionGlideDuration: Double { 1.5 }
+
+    /// Seconds of playing left. Infinite when there's no timer.
+    var timeRemaining = Double.infinity
+    /// How far the tones have moved toward the Wake beat, from 0 to 1.
+    var wakeAmount: Double { wakeGlide.value }
 
     private var left: Ear
     private var right: Ear
@@ -41,17 +52,23 @@ nonisolated struct BinauralGenerator {
     private var fade = 0.0
     private let fadeInStep: Double
     private let fadeOutStep: Double
+    private var sessionGain: RateLimited
+    private var wakeGlide: RateLimited
+    private let sampleDuration: Double
 
-    /// True once a fade-out has finished and nothing is audible.
+    /// True once a fade-out or a timed session has finished and nothing is audible.
     var isSilent: Bool { fade == 0 }
 
     init(sampleRate: Double) {
         let targets = ToneTargets()
-        left = Ear(frequency: targets.leftFrequency, sampleRate: sampleRate, noiseSeed: 0x9E37_79B9_7F4A_7C15)
-        right = Ear(frequency: targets.rightFrequency, sampleRate: sampleRate, noiseSeed: 0xD1B5_4A32_D192_ED03)
+        left = Ear(frequency: targets.tones.left, sampleRate: sampleRate, noiseSeed: 0x9E37_79B9_7F4A_7C15)
+        right = Ear(frequency: targets.tones.right, sampleRate: sampleRate, noiseSeed: 0xD1B5_4A32_D192_ED03)
         noiseLevel = LinearRamp(targets.noiseLevel, duration: Self.smoothingDuration, sampleRate: sampleRate)
         fadeInStep = 1 / (Self.fadeInDuration * sampleRate)
         fadeOutStep = 1 / (Self.fadeOutDuration * sampleRate)
+        sessionGain = RateLimited(1, fullRangeDuration: Self.sessionGlideDuration, sampleRate: sampleRate)
+        wakeGlide = RateLimited(0, fullRangeDuration: Self.sessionGlideDuration, sampleRate: sampleRate)
+        sampleDuration = 1 / sampleRate
     }
 
     mutating func render(
@@ -60,33 +77,43 @@ nonisolated struct BinauralGenerator {
         right rightOutput: UnsafeMutablePointer<Float>,
         frameCount: Int
     ) {
+        let wakeTones = targets.tones.atWake
         if isSilent {
-            guard targets.isPlaying else {
+            guard targets.isPlaying, timeRemaining > 0 else {
                 leftOutput.update(repeating: 0, count: frameCount)
                 rightOutput.update(repeating: 0, count: frameCount)
                 return
             }
             // Nothing is audible yet, so begin at the requested settings
             // instead of gliding in from the previous ones.
-            left.frequency.jump(to: targets.leftFrequency)
-            right.frequency.jump(to: targets.rightFrequency)
+            left.jump(to: targets.tones.left, wakeFrequency: wakeTones.left)
+            right.jump(to: targets.tones.right, wakeFrequency: wakeTones.right)
             noiseLevel.jump(to: targets.noiseLevel)
+            sessionGain.jump(to: targets.ending.gain(remaining: timeRemaining))
+            wakeGlide.jump(to: targets.ending.wakeAmount(remaining: timeRemaining))
         } else {
-            left.frequency.glide(to: targets.leftFrequency)
-            right.frequency.glide(to: targets.rightFrequency)
+            left.glide(to: targets.tones.left, wakeFrequency: wakeTones.left)
+            right.glide(to: targets.tones.right, wakeFrequency: wakeTones.right)
             noiseLevel.glide(to: targets.noiseLevel)
         }
 
         var frame = 0
         while frame < frameCount {
             fade = targets.isPlaying ? min(1, fade + fadeInStep) : max(0, fade - fadeOutStep)
+            if targets.isPlaying { timeRemaining = max(0, timeRemaining - sampleDuration) }
+            sessionGain.move(toward: targets.ending.gain(remaining: timeRemaining))
+            wakeGlide.move(toward: targets.ending.wakeAmount(remaining: timeRemaining))
+
             // An S-curve, so fades start and finish gently.
-            let gain = fade * fade * (3 - 2 * fade)
+            let gain = fade * fade * (3 - 2 * fade) * sessionGain.value
             let noise = noiseLevel.next() * Self.noiseLevel
-            leftOutput[frame] = Float(gain * left.next(noiseLevel: noise))
-            rightOutput[frame] = Float(gain * right.next(noiseLevel: noise))
+            leftOutput[frame] = Float(gain * left.next(noiseLevel: noise, wakeAmount: wakeGlide.value))
+            rightOutput[frame] = Float(gain * right.next(noiseLevel: noise, wakeAmount: wakeGlide.value))
             frame += 1
         }
+
+        // The timer ran out and its fade has finished.
+        if timeRemaining == 0, sessionGain.value == 0 { fade = 0 }
     }
 
     /// Makes the output silent at once, with no fade. This can click, so it's
@@ -98,7 +125,9 @@ nonisolated struct BinauralGenerator {
 
 /// One ear's tone and noise. The ears share no signal, only control values.
 private nonisolated struct Ear {
-    var frequency: LinearRamp
+    private var frequency: LinearRamp
+    /// Where the Wake ending takes this ear.
+    private var wakeFrequency: LinearRamp
     private var noise: PinkNoise
     /// Position within the current cycle, from 0 to 1. Advancing it a little per
     /// sample keeps the wave unbroken when the frequency changes. Working it out
@@ -112,13 +141,26 @@ private nonisolated struct Ear {
             duration: BinauralGenerator.smoothingDuration,
             sampleRate: sampleRate
         )
+        wakeFrequency = self.frequency
         noise = PinkNoise(seed: noiseSeed)
         sampleDuration = 1 / sampleRate
     }
 
-    mutating func next(noiseLevel: Double) -> Double {
+    mutating func jump(to newFrequency: Double, wakeFrequency newWakeFrequency: Double) {
+        frequency.jump(to: newFrequency)
+        wakeFrequency.jump(to: newWakeFrequency)
+    }
+
+    mutating func glide(to newFrequency: Double, wakeFrequency newWakeFrequency: Double) {
+        frequency.glide(to: newFrequency)
+        wakeFrequency.glide(to: newWakeFrequency)
+    }
+
+    mutating func next(noiseLevel: Double, wakeAmount: Double) -> Double {
         let tone = sin(2 * .pi * phase) * BinauralGenerator.toneLevel
-        phase += frequency.next() * sampleDuration
+        let chosen = frequency.next()
+        let current = chosen + (wakeFrequency.next() - chosen) * wakeAmount
+        phase += current * sampleDuration
         if phase >= 1 { phase -= 1 }
 
         guard noiseLevel > 0 else { return tone }
@@ -161,5 +203,27 @@ private nonisolated struct LinearRamp {
         // Land exactly on the target, so rounding errors can't build up.
         value = remaining == 0 ? target : value + step
         return value
+    }
+}
+
+/// Follows a moving target exactly, unless that would be too sudden. Then it
+/// catches up at a fixed rate.
+private nonisolated struct RateLimited {
+    private(set) var value: Double
+    private let largestStep: Double
+
+    init(_ value: Double, fullRangeDuration: Double, sampleRate: Double) {
+        self.value = value
+        largestStep = 1 / (fullRangeDuration * sampleRate)
+    }
+
+    mutating func jump(to target: Double) {
+        value = target
+    }
+
+    mutating func move(toward target: Double) {
+        value += max(-largestStep, min(largestStep, target - value))
+        // Land exactly on the ends, so that silence is really silent.
+        if abs(target - value) < 1e-12 { value = target }
     }
 }
