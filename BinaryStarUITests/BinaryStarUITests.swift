@@ -75,7 +75,10 @@ struct BinaryStarUITests {
         try await type("5000", into: left)
         #expect(try await eventually { left.label == "Left ear, 1,000 hertz" })
 
-        slider.adjust(toNormalizedSliderPosition: 0)
+        // Drags past the end, as a finger would. The built-in slider adjustment
+        // can stop just short of it.
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: -0.05, dy: 0.5)))
         #expect(try await eventually { left.label == "Left ear, 40 hertz" })
         #expect(slider.value as? String == "40 hertz")
     }
@@ -120,8 +123,14 @@ struct BinaryStarUITests {
         let ending = app.buttons["Timer ending"]
         #expect(app.buttons["playButton"].isHittable, "Play stays in reach")
         #expect(!ending.isHittable)
-        for _ in 0..<6 where !ending.isHittable { app.swipeUp() }
-        #expect(ending.isHittable)
+        // Waits after each swipe. The built-in waits sometimes give up at once,
+        // which would use up every swipe before the screen had moved.
+        var isReachable = false
+        for _ in 0..<6 where !isReachable {
+            app.swipeUp()
+            isReachable = try await eventually(within: 2) { ending.isHittable }
+        }
+        #expect(isReachable)
     }
 
     @Test func passesTheAccessibilityAudit() async throws {
