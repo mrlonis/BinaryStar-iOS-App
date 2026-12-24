@@ -145,12 +145,53 @@ struct BinaryStarUITests {
 
     @Test func passesTheAccessibilityAudit() async throws {
         try await launch(timerMinutes: 10)
+        var problems = try await auditProblems()
+
+        // On the iPhone 13 mini, the audit finds text that has no element. It
+        // seems to read "Timer" and "10 min" as one line: hiding either one
+        // makes it pass, and so does a timer of 45 or 60 minutes. VoiceOver
+        // gets both, as `timerRowIsExposedToAccessibility` checks.
+        if ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone14,4" {
+            let misread = problems.firstIndex(where: \.isTextWithoutElement).map { problems.remove(at: $0) }
+            withKnownIssue("The audit reads the timer row as one line") {
+                #expect(misread == nil)
+            }
+            // Only the timer row's text changes, so this catches anything else.
+            try await launch(timerMinutes: 45)
+            problems += try await auditProblems()
+        }
+        #expect(problems.isEmpty, "\(problems.map(\.description).joined(separator: "\n"))")
+    }
+
+    /// The menu speaks its current value as part of its label.
+    @Test(arguments: [(0, "Timer, Off"), (10, "Timer, 10 minutes")])
+    func timerRowIsExposedToAccessibility(minutes: Int, menuLabel: String) async throws {
+        try await launch(timerMinutes: minutes)
+        let text = app.staticTexts["Timer"]
+        let menu = app.buttons["Timer length"]
+        try #require(text.exists && menu.exists)
+        #expect(text.label == "Timer")
+        #expect(menu.label == menuLabel)
+        #expect(menu.isEnabled && menu.isHittable)
+    }
+
+    private struct AuditProblem {
+        let description: String
+        let isTextWithoutElement: Bool
+    }
+
+    /// Everything the audit finds, except in elements that the Play button
+    /// covers and that scroll into the open.
+    private func auditProblems() async throws -> [AuditProblem] {
         let playButton = app.buttons["playButton"].frame
-        var problems: [String] = []
-        var covered: [(element: XCUIElement, problem: String)] = []
+        var problems: [AuditProblem] = []
+        var covered: [(element: XCUIElement, problem: AuditProblem)] = []
         try app.performAccessibilityAudit { issue in
-            let description = issue.element.map { "\($0) \($0.frame)" } ?? "no element"
-            let problem = "\(issue.detailedDescription) [\(description)]"
+            let element = issue.element.map { "\($0) \($0.frame)" } ?? "no element"
+            let problem = AuditProblem(
+                description: "\(issue.detailedDescription) [\(element)]",
+                isTextWithoutElement: issue.auditType == .elementDetection && issue.element == nil
+            )
             if let element = issue.element, element.frame.intersects(playButton) {
                 covered.append((element, problem))
             } else {
@@ -158,12 +199,11 @@ struct BinaryStarUITests {
             }
             return true
         }
-        // The audit misjudges what's behind the Play button. That's fine only
-        // if it scrolls into the open, which the button itself never does.
+        // The Play button itself never scrolls, so its own problems still count.
         for (element, problem) in covered where try await !scrollsClearOfPlayButton(element) {
             problems.append(problem)
         }
-        #expect(problems.isEmpty, "\(problems.joined(separator: "\n"))")
+        return problems
     }
 
     /// Checks that every row is above the Play button, and that dragging moves nothing.
