@@ -10,10 +10,11 @@ import SwiftUI
 @main
 struct BinaryStarApp: App {
     @State private var player = Player()
+    @State private var favorites = Favorites()
 
     var body: some Scene {
         WindowGroup {
-            ContentView(player: player)
+            ContentView(player: player, favorites: favorites)
         }
     }
 }

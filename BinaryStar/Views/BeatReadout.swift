@@ -7,6 +7,8 @@ import SwiftUI
 
 struct BeatReadout: View {
     let beat: Beat
+    /// Room to leave on each side of the number, so that it stays centered.
+    var numberInset = 0.0
     @ScaledMetric(relativeTo: .largeTitle) private var size = 52
     @ScaledMetric(relativeTo: .largeTitle) private var compactSize = 44
 
@@ -16,6 +18,8 @@ struct BeatReadout: View {
                 frequency(size: size)
                 frequency(size: compactSize)
             }
+            .padding(.horizontal, numberInset)
+            .alignmentGuide(.beatNumber) { $0[VerticalAlignment.center] }
             Text(beat.label)
                 .font(.headline)
                 .fontWeight(.regular)
@@ -30,12 +34,29 @@ struct BeatReadout: View {
     }
 
     private func frequency(size: CGFloat) -> some View {
-        Text("\(Frequency.text(beat.frequency)) Hz beat")
-            .font(.system(size: size, weight: .light).monospacedDigit())
-            .foregroundStyle(.beat)
-            .lineLimit(1)
-            .minimumScaleFactor(0.5)
-            // Lets the text shrink to fit the width, but never the height.
+        let font = Font.system(size: size, weight: .light).monospacedDigit()
+        // Full-size text sets the height, so that nothing below moves when a
+        // long reading shrinks to fit the width.
+        return Text(verbatim: "0")
+            .font(font)
+            .hidden()
+            .frame(maxWidth: .infinity)
             .fixedSize(horizontal: false, vertical: true)
+            .overlay {
+                Text("\(Frequency.text(beat.frequency)) Hz beat")
+                    .font(font)
+                    .foregroundStyle(.beat)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+            }
     }
+}
+
+extension VerticalAlignment {
+    private nonisolated enum BeatNumber: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[VerticalAlignment.center] }
+    }
+
+    /// The middle of the big number in `BeatReadout`, ignoring the label below it.
+    static let beatNumber = VerticalAlignment(BeatNumber.self)
 }
