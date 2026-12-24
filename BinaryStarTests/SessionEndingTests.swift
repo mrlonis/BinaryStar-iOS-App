@@ -151,6 +151,65 @@ struct EndingAudioTests {
         #expect(abs(measuredFrequency(of: recorder.right, sampleRate: sampleRate) - 206) < 0.1)
     }
 
+    /// Where a favorite might go from 200 and 206 Hz: to a slower beat, to a
+    /// right ear lower than the left, and to a beat that's already above 16 Hz.
+    private static let favorites = [(100.0, 104.0), (400, 390), (300, 340)]
+
+    /// Switches both tones at once, with this many seconds left, and lets the session end.
+    private func switchTones(
+        to pair: (Double, Double), during ending: SessionEnding, remaining: Double, sampleRate: Double
+    ) -> Recorder {
+        var recorder = Recorder(sampleRate: sampleRate)
+        let new = targets(ending, left: pair.0, right: pair.1)
+        // Two seconds is long enough for the usual fade-in to finish.
+        recorder.generator.timeRemaining = remaining + 2
+        recorder.record(targets(ending), seconds: 2)
+        recorder.record(new, seconds: remaining - 0.1)
+        #expect(!recorder.generator.isSilent, "It doesn't end early")
+        recorder.record(new, seconds: 0.2)
+        #expect(recorder.generator.isSilent && recorder.generator.timeRemaining == 0, "It ends on time")
+
+        // No step is larger than the fastest and loudest wave in the recording could make.
+        let start = targets(ending).tones
+        let gain = ending.gain(remaining: remaining + 2)
+        for (channel, ear) in [(recorder.left, \TonePair.left), (recorder.right, \TonePair.right)] {
+            let highest = [start, start.atWake, new.tones, new.tones.atWake].map { $0[keyPath: ear] }.max()!
+            #expect(largestStep(channel) < 2 * 0.25 * gain * sin(.pi * highest / sampleRate) * 1.02)
+        }
+        return recorder
+    }
+
+    @Test(arguments: sampleRates, favorites)
+    func switchingBothTonesDuringSleepKeepsFading(sampleRate: Double, pair: (Double, Double)) {
+        let recorder = switchTones(to: pair, during: .sleep, remaining: 30, sampleRate: sampleRate)
+        for (channel, frequency) in [(recorder.left, pair.0), (recorder.right, pair.1)] {
+            // From just before the switch, once the fade-in is over.
+            let levels = Array(levels(channel, every: 0.1, sampleRate: sampleRate)[19...])
+            #expect(abs(levels[1] / 0.25 - SessionEnding.sleep.gain(remaining: 30)) < 0.001, "The same volume as before")
+            for (earlier, later) in zip(levels, levels.dropFirst()) {
+                #expect(later < earlier + 0.000_05, "The volume never rises")
+            }
+            let window = Array(channel[Int(2.1 * sampleRate)..<Int(4.1 * sampleRate)])
+            #expect(abs(measuredFrequency(of: window, sampleRate: sampleRate) - frequency) < 0.1)
+        }
+    }
+
+    @Test(arguments: sampleRates, favorites)
+    func switchingBothTonesDuringWakeCarriesOnToTheWakeBeat(sampleRate: Double, pair: (Double, Double)) {
+        let recorder = switchTones(to: pair, during: .wake, remaining: 60, sampleRate: sampleRate)
+        let tones = TonePair(left: pair.0, right: pair.1)
+        // One second of sound around each time: just after the switch, and once the ramp is over.
+        for remaining in [59.0, 9] {
+            let start = Int((62 - remaining - 0.5) * sampleRate)
+            let window = start..<(start + Int(sampleRate))
+            let expected = tones.moved(toWakeBy: SessionEnding.wake.wakeAmount(remaining: remaining))
+            let left = measuredFrequency(of: Array(recorder.left[window]), sampleRate: sampleRate)
+            let right = measuredFrequency(of: Array(recorder.right[window]), sampleRate: sampleRate)
+            #expect(abs(left - expected.left) < 0.1, "\(remaining) seconds left")
+            #expect(abs(right - expected.right) < 0.1, "\(remaining) seconds left")
+        }
+    }
+
     @Test func pausingHoldsTheTimerAndResumingKeepsTheFade() {
         var recorder = Recorder(sampleRate: 48_000)
         recorder.generator.timeRemaining = 62
