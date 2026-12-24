@@ -143,9 +143,9 @@ struct BinaryStarUITests {
         #expect(isReachable)
     }
 
-    @Test func passesTheAccessibilityAudit() async throws {
-        try await launch(timerMinutes: 10)
-        var problems = try await auditProblems()
+    @Test(arguments: [false, true])
+    func passesTheAccessibilityAudit(paused: Bool) async throws {
+        var problems = try await timerProblems(minutes: 10, paused: paused)
 
         // On the iPhone 13 mini, the audit finds text that has no element. It
         // seems to read "Timer" and "10 min" as one line: hiding either one
@@ -157,10 +157,20 @@ struct BinaryStarUITests {
                 #expect(misread == nil)
             }
             // Only the timer row's text changes, so this catches anything else.
-            try await launch(timerMinutes: 45)
-            problems += try await auditProblems()
+            problems += try await timerProblems(minutes: 45, paused: paused)
         }
         #expect(problems.isEmpty, "\(problems.map(\.description).joined(separator: "\n"))")
+    }
+
+    /// The audit accepts targets smaller than 44 points, so this checks the size itself.
+    @Test func resetIsEasyToTap() async throws {
+        try await launch(timerMinutes: 10)
+        try await pauseTimer()
+        let reset = app.buttons["Reset timer"].frame
+        #expect(reset.width >= 44 && reset.height >= 44)
+        for neighbor in [app.sliders["Noise slider"], app.buttons["Timer length"], app.buttons["Sleep"]] {
+            #expect(!reset.intersects(neighbor.frame), "Reset doesn't cover \(neighbor)")
+        }
     }
 
     /// The menu speaks its current value as part of its label.
@@ -175,9 +185,56 @@ struct BinaryStarUITests {
         #expect(menu.isEnabled && menu.isHittable)
     }
 
+    /// Starts the timer and then pauses it, which is when Reset appears.
+    private func pauseTimer() async throws {
+        app.buttons["playButton"].tap()
+        // The time left is rounded up, so Reset needs a full second to have passed.
+        let timeLeft = app.staticTexts["Time left"]
+        try #require(await eventually(within: 10) { timeLeft.exists && timeLeft.label.contains(" minutes, 5") })
+        app.buttons["playButton"].tap()
+        try #require(await eventually { app.buttons["Reset timer"].exists })
+    }
+
+    /// Everything the audit finds with the timer on, except for one false alarm.
+    private func timerProblems(minutes: Int, paused: Bool) async throws -> [AuditProblem] {
+        try await launch(timerMinutes: minutes)
+        guard paused else { return try await auditProblems() }
+        try await pauseTimer()
+        var problems = try await auditProblems()
+
+        // The audit says that the time left may be clipped, because it measures
+        // the longer words that VoiceOver speaks instead of the visible text. A
+        // spoken label as short as the text makes it pass.
+        let falseAlarm = problems.firstIndex(where: \.isClippedWithoutElement).map { problems.remove(at: $0) }
+        withKnownIssue("The audit measures the spoken time left") {
+            #expect(falseAlarm == nil)
+        }
+        return problems
+    }
+
     private struct AuditProblem {
         let description: String
         let isTextWithoutElement: Bool
+        let isClippedWithoutElement: Bool
+    }
+
+    /// Runs the audit. Like the built-in waits, it sometimes gives up at once
+    /// with an error, without auditing anything, so that gets two more tries.
+    private func auditIssues() async throws -> [XCUIAccessibilityAuditIssue] {
+        var triesLeft = 2
+        while true {
+            var issues: [XCUIAccessibilityAuditIssue] = []
+            do {
+                try app.performAccessibilityAudit { issue in
+                    issues.append(issue)
+                    return true
+                }
+                return issues
+            } catch let error as NSError where error.domain == "com.apple.dt.XCTest.XCTFuture" && triesLeft > 0 {
+                triesLeft -= 1
+                try await Task.sleep(for: .milliseconds(500))
+            }
+        }
     }
 
     /// Everything the audit finds, except in elements that the Play button
@@ -186,18 +243,18 @@ struct BinaryStarUITests {
         let playButton = app.buttons["playButton"].frame
         var problems: [AuditProblem] = []
         var covered: [(element: XCUIElement, problem: AuditProblem)] = []
-        try app.performAccessibilityAudit { issue in
+        for issue in try await auditIssues() {
             let element = issue.element.map { "\($0) \($0.frame)" } ?? "no element"
             let problem = AuditProblem(
                 description: "\(issue.detailedDescription) [\(element)]",
-                isTextWithoutElement: issue.auditType == .elementDetection && issue.element == nil
+                isTextWithoutElement: issue.auditType == .elementDetection && issue.element == nil,
+                isClippedWithoutElement: issue.auditType == .textClipped && issue.element == nil
             )
             if let element = issue.element, element.frame.intersects(playButton) {
                 covered.append((element, problem))
             } else {
                 problems.append(problem)
             }
-            return true
         }
         // The Play button itself never scrolls, so its own problems still count.
         for (element, problem) in covered where try await !scrollsClearOfPlayButton(element) {

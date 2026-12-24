@@ -58,6 +58,7 @@ struct TimerControl: View {
                     .accessibilityIdentifier("Time left")
                 if !player.isPlaying {
                     Button("Reset", action: player.resetTimer)
+                        .contentShape([.interaction, .accessibility], TapTarget())
                         .accessibilityLabel("Reset timer")
                 }
             }
@@ -94,5 +95,18 @@ struct TimerControl: View {
         case .wake:
             "Widens the beat to 16 Hz over the last 3 minutes, then fades out."
         }
+    }
+}
+
+/// Reaches past a small control's edges to make it at least 44 points each
+/// way. Unlike a frame or padding, this doesn't affect the layout.
+private nonisolated struct TapTarget: Shape {
+    private static let minimumSize = 44.0
+
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(
+            dx: min(rect.width - Self.minimumSize, 0) / 2,
+            dy: min(rect.height - Self.minimumSize, 0) / 2
+        ))
     }
 }
