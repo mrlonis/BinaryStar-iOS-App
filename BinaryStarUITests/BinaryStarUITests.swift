@@ -308,6 +308,8 @@ struct BinaryStarUITests {
             slider.coordinate(withNormalizedOffset: CGVector(dx: slider.identifier == "Noise slider" ? 0.2 : 0.5, dy: 0.5))
                 .press(forDuration: 0.1, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
         }
+        // XCTest drops a tap that comes too soon after a drag.
+        try await Task.sleep(for: .milliseconds(500))
         #expect(try await eventually { star.value as? String == "Current settings not saved" })
         #expect(app.buttons["Left ear readout"].label != "Left ear, 200 hertz")
         #expect(app.sliders["Noise slider"].value as? String != "20%")
