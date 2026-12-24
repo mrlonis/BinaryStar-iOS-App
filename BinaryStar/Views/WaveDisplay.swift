@@ -18,14 +18,14 @@ struct WaveDisplay: View {
         let isMoving = isPlaying && !reduceMotion && scenePhase == .active
         TimelineView(.animation(minimumInterval: 1 / 30, paused: !isMoving)) { timeline in
             let scroll = scroller.scroll(at: timeline.date, isMoving: isMoving, showing: traces)
-            VStack(alignment: .leading, spacing: 6) {
-                trace("Left ear", height: 26) { context, size in
-                    drawTone(cycles: traces.leftCycles, phase: scroll.left, in: context, size: size)
+            TraceStack(spacing: 6) {
+                trace("Left ear", color: .leftEar, heights: 26...38) { context, size in
+                    drawTone(cycles: traces.leftCycles, phase: scroll.left, color: .leftEar, in: context, size: size)
                 }
-                trace("Right ear", height: 26) { context, size in
-                    drawTone(cycles: traces.rightCycles, phase: scroll.right, in: context, size: size)
+                trace("Right ear", color: .rightEar, heights: 26...38) { context, size in
+                    drawTone(cycles: traces.rightCycles, phase: scroll.right, color: .rightEar, in: context, size: size)
                 }
-                trace("Combined, one second", height: 44) { context, size in
+                trace("Combined, one second", color: .beat, heights: 44...80) { context, size in
                     drawCombined(scroll, in: context, size: size)
                 }
             }
@@ -38,22 +38,24 @@ struct WaveDisplay: View {
 
     private func trace(
         _ title: String,
-        height: CGFloat,
+        color: Color,
+        heights: ClosedRange<CGFloat>,
         draw: @escaping (GraphicsContext, CGSize) -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(color)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, ContentView.margin)
             Canvas { context, size in draw(context, size) }
-                .frame(height: height)
+                .frame(minHeight: heights.lowerBound, maxHeight: heights.upperBound)
         }
     }
 
-    private func drawTone(cycles: Double, phase: Double, in context: GraphicsContext, size: CGSize) {
+    private func drawTone(cycles: Double, phase: Double, color: Color, in context: GraphicsContext, size: CGSize) {
         let path = line(in: size) { WaveTraces.wave(at: $0, cycles: cycles, phase: phase) }
-        context.stroke(path, with: .color(.accentColor), lineWidth: 1.5)
+        context.stroke(path, with: .color(color), lineWidth: 1.5)
     }
 
     private func drawCombined(_ scroll: WaveScroll, in context: GraphicsContext, size: CGSize) {
@@ -65,8 +67,8 @@ struct WaveDisplay: View {
             traces.envelope(at: position, phase: scroll.swells)
                 * WaveTraces.wave(at: position, cycles: WaveTraces.innerCycles, phase: scroll.inner)
         }
-        context.stroke(wave, with: .color(.accentColor.opacity(0.6)), lineWidth: 1)
-        context.stroke(band, with: .color(.accentColor), lineWidth: 1.5)
+        context.stroke(wave, with: .color(.beat.opacity(0.55)), lineWidth: 1)
+        context.stroke(band, with: .color(.beat), lineWidth: 1.5)
     }
 
     /// Plots heights from -1 to 1 across the full width.
@@ -97,5 +99,48 @@ struct WaveDisplay: View {
             lastDate = date
             return scroll
         }
+    }
+}
+
+/// Stacks the traces at their smallest heights, then shares out any spare
+/// height in proportion, so that they all reach full size together.
+private struct TraceStack: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let heights = heights(in: proposal, of: subviews)
+        return CGSize(
+            width: proposal.replacingUnspecifiedDimensions().width,
+            height: heights.reduce(0, +) + totalSpacing(subviews)
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for (subview, height) in zip(subviews, heights(in: ProposedViewSize(bounds.size), of: subviews)) {
+            subview.place(
+                at: CGPoint(x: bounds.minX, y: y),
+                proposal: ProposedViewSize(width: bounds.width, height: height)
+            )
+            y += height + spacing
+        }
+    }
+
+    private func heights(in proposal: ProposedViewSize, of subviews: Subviews) -> [CGFloat] {
+        func heights(offering height: CGFloat) -> [CGFloat] {
+            subviews.map { $0.sizeThatFits(ProposedViewSize(width: proposal.width, height: height)).height }
+        }
+        let smallest = heights(offering: 0)
+        let largest = heights(offering: .infinity)
+        let room = largest.reduce(0, +) - smallest.reduce(0, +)
+        guard room > 0, let available = proposal.height else { return smallest }
+
+        let spare = available - smallest.reduce(0, +) - totalSpacing(subviews)
+        let growth = min(max(spare / room, 0), 1)
+        return zip(smallest, largest).map { $0 + ($1 - $0) * growth }
+    }
+
+    private func totalSpacing(_ subviews: Subviews) -> CGFloat {
+        spacing * CGFloat(max(subviews.count - 1, 0))
     }
 }

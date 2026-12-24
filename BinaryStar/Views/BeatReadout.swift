@@ -13,6 +13,7 @@ struct BeatReadout: View {
         VStack(spacing: 2) {
             Text("\(Frequency.text(beat.frequency)) Hz beat")
                 .font(.system(size: size, weight: .light).monospacedDigit())
+                .foregroundStyle(.beat)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
             Text(beat.label)

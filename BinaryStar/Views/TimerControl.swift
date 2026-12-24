@@ -15,7 +15,8 @@ struct TimerControl: View {
     var body: some View {
         VStack(spacing: 8) {
             // Side by side at ordinary text sizes, and stacked at large ones.
-            let layout = dynamicTypeSize >= .xxLarge
+            let isStacked = dynamicTypeSize >= .xxLarge
+            let layout = isStacked
                 ? AnyLayout(VStackLayout(alignment: .leading))
                 : AnyLayout(HStackLayout())
             layout {
@@ -23,6 +24,8 @@ struct TimerControl: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 lengthPicker
             }
+            // Without this, the row stays too tall after going back to a smaller text size.
+            .id(isStacked)
 
             if minutes > 0 {
                 // The text in a segmented control doesn't grow, so large sizes get a menu.
