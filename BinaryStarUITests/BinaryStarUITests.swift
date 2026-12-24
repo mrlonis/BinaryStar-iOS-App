@@ -173,6 +173,21 @@ struct BinaryStarUITests {
         }
     }
 
+    /// At the largest text size, the paused timer doesn't fit on one line.
+    /// Each piece should move to its own line instead of wrapping.
+    @Test(arguments: [10, 60])
+    func largestTextSizeKeepsTimerTextWhole(minutes: Int) async throws {
+        try await launch(timerMinutes: minutes, [
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ])
+        try await pauseTimer()
+        let reset = app.buttons["Reset timer"].frame
+        #expect(reset.width > reset.height, "A single word is wider than it is tall, unless it's broken")
+        for text in [app.staticTexts["Timer"], app.staticTexts["Time left"]] {
+            #expect(abs(text.frame.height - reset.height) < 1, "\(text) is one line tall, like Reset")
+        }
+    }
+
     /// The menu speaks its current value as part of its label.
     @Test(arguments: [(0, "Timer, Off"), (10, "Timer, 10 minutes")])
     func timerRowIsExposedToAccessibility(minutes: Int, menuLabel: String) async throws {

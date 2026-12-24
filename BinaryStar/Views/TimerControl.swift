@@ -46,24 +46,51 @@ struct TimerControl: View {
         }
     }
 
+    /// Moves to more lines when the text is too large for one, so that words never break.
     private var status: some View {
-        HStack(spacing: 12) {
-            Text("Timer")
-                .foregroundStyle(.secondary)
-            if let seconds = player.secondsRemaining, player.isTimerRunning {
-                let time = Duration.seconds(seconds)
-                Text("\(time.formatted(.time(pattern: .minuteSecond))) left")
-                    .monospacedDigit()
-                    .accessibilityLabel("\(time.formatted(.units(allowed: [.minutes, .seconds], width: .wide))) left")
-                    .accessibilityIdentifier("Time left")
-                if !player.isPlaying {
-                    Button("Reset", action: player.resetTimer)
-                        .contentShape([.interaction, .accessibility], TapTarget())
-                        .accessibilityLabel("Reset timer")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                title
+                timeLeft
+                resetButton
+            }
+            VStack(alignment: .leading) {
+                title
+                HStack(spacing: 12) {
+                    timeLeft
+                    resetButton
                 }
+            }
+            VStack(alignment: .leading) {
+                title
+                timeLeft
+                resetButton
             }
         }
         .font(.subheadline)
+    }
+
+    private var title: some View {
+        Text("Timer")
+            .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var timeLeft: some View {
+        if let seconds = player.secondsRemaining, player.isTimerRunning {
+            let time = Duration.seconds(seconds)
+            Text("\(time.formatted(.time(pattern: .minuteSecond))) left")
+                .monospacedDigit()
+                .accessibilityLabel("\(time.formatted(.units(allowed: [.minutes, .seconds], width: .wide))) left")
+                .accessibilityIdentifier("Time left")
+        }
+    }
+
+    @ViewBuilder private var resetButton: some View {
+        if player.isTimerRunning, !player.isPlaying {
+            Button("Reset", action: player.resetTimer)
+                .contentShape([.interaction, .accessibility], TapTarget())
+                .accessibilityLabel("Reset timer")
+        }
     }
 
     private var lengthPicker: some View {
