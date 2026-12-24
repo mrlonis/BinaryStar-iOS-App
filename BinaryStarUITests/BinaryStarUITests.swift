@@ -402,7 +402,9 @@ struct BinaryStarUITests {
         try await launch()
         let beat = app.descendants(matching: .any)["Beat"].firstMatch
         let waves = app.images["Left ear, right ear, and combined waves"].frame
-        try await type("40", into: app.buttons["Left ear readout"])
+        let left = app.buttons["Left ear readout"]
+        try await type("40", into: left)
+        #expect(try await eventually { left.isHittable && left.label == "Left ear, 40 hertz" })
         try await type("999.5", into: app.buttons["Right ear readout"])
         #expect(try await eventually { beat.label.hasPrefix("959.5 hertz beat") })
         #expect(app.images["Left ear, right ear, and combined waves"].frame == waves, "A long reading moves nothing below it")
