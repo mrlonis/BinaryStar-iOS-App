@@ -8,6 +8,7 @@ import SwiftUI
 /// Chooses one ear's frequency by slider, by button, or by typing.
 struct FrequencySelector: View {
     let title: String
+    let color: Color
     @Binding var frequency: Double
 
     @State private var isTyping = false
@@ -22,6 +23,7 @@ struct FrequencySelector: View {
             }
             slider
         }
+        .tint(color)
         .alert("\(title) frequency", isPresented: $isTyping) {
             TextField(Frequency.text(frequency), text: $typedText)
                 .keyboardType(.decimalPad)
@@ -42,7 +44,7 @@ struct FrequencySelector: View {
             VStack(spacing: 0) {
                 Text(title)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(color)
                 Text("\(Frequency.text(frequency)) Hz")
                     .font(.title.weight(.medium).monospacedDigit())
             }

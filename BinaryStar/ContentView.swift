@@ -11,22 +11,69 @@ struct ContentView: View {
     @Bindable var player: Player
 
     static let margin = 24.0
+    private static let verticalPadding = 8.0
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Whether the rows need more height than the full-size Play button leaves them.
+    @State private var isTight = false
+
+    /// Anyone who chose larger text should get it, so those sizes scroll instead.
+    private var canCompact: Bool { dynamicTypeSize <= .large }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                BeatReadout(beat: player.beat)
-
-                WaveDisplay(
-                    traces: WaveTraces(left: player.liveTones.left, right: player.liveTones.right),
-                    isPlaying: player.isPlaying
+        GeometryReader { screen in
+            // Always measured with the full-size Play button. Otherwise shrinking
+            // the button would make room for it to grow back.
+            let height = screen.size.height - PlayButton.regularSize - 4 * Self.verticalPadding
+            ScrollView {
+                rows(filling: height)
+                    .onGeometryChange(for: Bool.self) { $0.size.height > height + 0.5 } action: { isTight = $0 }
+                    .padding(.horizontal, Self.margin)
+                    .padding(.vertical, Self.verticalPadding)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            // Stays in reach at every text size while the rest scrolls.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                PlayButton(
+                    isPlaying: player.isPlaying,
+                    size: isTight && canCompact ? PlayButton.compactSize : PlayButton.regularSize,
+                    action: player.togglePlayback
                 )
-                .padding(.horizontal, -Self.margin)
+                .padding(.vertical, Self.verticalPadding)
+                .frame(maxWidth: .infinity)
+                .background(.black)
+            }
+        }
+        // Typing happens in an alert, so the waves needn't shrink for the keyboard.
+        .ignoresSafeArea(.keyboard)
+        .background(.black)
+        .preferredColorScheme(.dark)
+        // Catches anything that changed while the app was suspended.
+        .onChange(of: scenePhase) { if scenePhase == .active { player.refreshHints() } }
+    }
 
-                FrequencySelector(title: "Left ear", frequency: $player.settings.leftFrequency)
-                FrequencySelector(title: "Right ear", frequency: $player.settings.rightFrequency)
+    /// The waves grow into spare height. When even the smallest waves don't
+    /// fit, the spacing, the beat text, and the Play button shrink a little.
+    private func rows(filling height: CGFloat) -> some View {
+        GrowingStack(
+            spacing: 12,
+            height: height,
+            compact: canCompact
+                ? .init(spacing: 8, extraHeight: PlayButton.regularSize - PlayButton.compactSize)
+                : nil
+        ) {
+            BeatReadout(beat: player.beat)
+
+            WaveDisplay(
+                traces: WaveTraces(left: player.liveTones.left, right: player.liveTones.right),
+                isPlaying: player.isPlaying
+            )
+            .padding(.horizontal, -Self.margin)
+
+            Group {
+                FrequencySelector(title: "Left ear", color: .leftEar, frequency: $player.settings.leftFrequency)
+                FrequencySelector(title: "Right ear", color: .rightEar, frequency: $player.settings.rightFrequency)
                 NoiseSlider(level: $player.settings.noiseLevel)
                 TimerControl(
                     player: player,
@@ -41,21 +88,9 @@ struct ContentView: View {
                     note(hint.message, symbol: hint == .monoAudio ? "ear" : "headphones")
                 }
             }
-            .padding(.horizontal, Self.margin)
-            .padding(.vertical, 8)
+            // Keeps text from being cut short when space is tight.
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        // Stays in reach at every text size while the rest scrolls.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            PlayButton(isPlaying: player.isPlaying, action: player.togglePlayback)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity)
-                .background(.black)
-        }
-        .background(.black)
-        .preferredColorScheme(.dark)
-        // Catches anything that changed while the app was suspended.
-        .onChange(of: scenePhase) { if scenePhase == .active { player.refreshHints() } }
     }
 
     private func note(_ text: String, symbol: String) -> some View {

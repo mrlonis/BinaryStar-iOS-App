@@ -15,7 +15,8 @@ struct TimerControl: View {
     var body: some View {
         VStack(spacing: 8) {
             // Side by side at ordinary text sizes, and stacked at large ones.
-            let layout = dynamicTypeSize >= .xxLarge
+            let isStacked = dynamicTypeSize >= .xxLarge
+            let layout = isStacked
                 ? AnyLayout(VStackLayout(alignment: .leading))
                 : AnyLayout(HStackLayout())
             layout {
@@ -23,6 +24,8 @@ struct TimerControl: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 lengthPicker
             }
+            // Without this, the row stays too tall after going back to a smaller text size.
+            .id(isStacked)
 
             if minutes > 0 {
                 // The text in a segmented control doesn't grow, so large sizes get a menu.
@@ -43,23 +46,51 @@ struct TimerControl: View {
         }
     }
 
+    /// Moves to more lines when the text is too large for one, so that words never break.
     private var status: some View {
-        HStack(spacing: 12) {
-            Text("Timer")
-                .foregroundStyle(.secondary)
-            if let seconds = player.secondsRemaining, player.isTimerRunning {
-                let time = Duration.seconds(seconds)
-                Text("\(time.formatted(.time(pattern: .minuteSecond))) left")
-                    .monospacedDigit()
-                    .accessibilityLabel("\(time.formatted(.units(allowed: [.minutes, .seconds], width: .wide))) left")
-                    .accessibilityIdentifier("Time left")
-                if !player.isPlaying {
-                    Button("Reset", action: player.resetTimer)
-                        .accessibilityLabel("Reset timer")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                title
+                timeLeft
+                resetButton
+            }
+            VStack(alignment: .leading) {
+                title
+                HStack(spacing: 12) {
+                    timeLeft
+                    resetButton
                 }
+            }
+            VStack(alignment: .leading) {
+                title
+                timeLeft
+                resetButton
             }
         }
         .font(.subheadline)
+    }
+
+    private var title: some View {
+        Text("Timer")
+            .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var timeLeft: some View {
+        if let seconds = player.secondsRemaining, player.isTimerRunning {
+            let time = Duration.seconds(seconds)
+            Text("\(time.formatted(.time(pattern: .minuteSecond))) left")
+                .monospacedDigit()
+                .accessibilityLabel("\(time.formatted(.units(allowed: [.minutes, .seconds], width: .wide))) left")
+                .accessibilityIdentifier("Time left")
+        }
+    }
+
+    @ViewBuilder private var resetButton: some View {
+        if player.isTimerRunning, !player.isPlaying {
+            Button("Reset", action: player.resetTimer)
+                .contentShape([.interaction, .accessibility], TapTarget())
+                .accessibilityLabel("Reset timer")
+        }
     }
 
     private var lengthPicker: some View {
@@ -91,5 +122,18 @@ struct TimerControl: View {
         case .wake:
             "Widens the beat to 16 Hz over the last 3 minutes, then fades out."
         }
+    }
+}
+
+/// Reaches past a small control's edges to make it at least 44 points each
+/// way. Unlike a frame or padding, this doesn't affect the layout.
+private nonisolated struct TapTarget: Shape {
+    private static let minimumSize = 44.0
+
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(
+            dx: min(rect.width - Self.minimumSize, 0) / 2,
+            dy: min(rect.height - Self.minimumSize, 0) / 2
+        ))
     }
 }
