@@ -120,4 +120,86 @@ struct PlayerTests {
         }
         player.pause()
     }
+
+    // MARK: - Using a favorite
+
+    private let other = Sound(left: 100, right: 104, noiseLevel: 0)
+
+    /// Uses a favorite, and checks that the countdown isn't restarted.
+    private func use(_ sound: Sound) {
+        let timerNumber = player.controls.timer.number
+        player.settings.sound = sound
+        #expect(player.controls.timer.number == timerNumber)
+        let targets = player.controls.targets(for: player.controls.command)
+        #expect(targets.tones == TonePair(left: sound.left, right: sound.right))
+        #expect(targets.noiseLevel == sound.noiseLevel)
+    }
+
+    @Test func aFavoriteChangesOnlyTheSoundAndStaysPaused() async throws {
+        player.settings.timerMinutes = 20
+        player.settings.ending = .wake
+        var expected = player.settings
+        expected.leftFrequency = 100
+        expected.rightFrequency = 104
+        expected.noiseLevel = 0
+
+        use(other)
+        #expect(player.settings == expected)
+        #expect(player.secondsRemaining == 1_200 && !player.isTimerRunning)
+        let defaults = try #require(UserDefaults(suiteName: "PlayerTests"))
+        #expect(Player(defaults: defaults).settings == expected, "It survives a relaunch")
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(!player.isPlaying)
+    }
+
+    @Test func aFavoriteKeepsPlayingAndCountingDown() async throws {
+        player.settings.timerMinutes = 10
+        try await expectAudio(timer: 600) { player.play() }
+        #expect(try await eventually { player.secondsRemaining == 599 })
+        let before = player.controls.timeRemaining
+        use(other)
+        #expect(player.isPlaying)
+        #expect(player.controls.timeRemaining <= before)
+        #expect(try await eventually { player.controls.timeRemaining < before }, "The sound carries on")
+        #expect(player.isPlaying && player.errorMessage == nil)
+        #expect(player.beat.frequency == 4)
+
+        // Paused partway through, the time left stays as it was.
+        player.pause()
+        try await Task.sleep(for: .seconds(1))
+        let paused = player.controls.timeRemaining
+        let seconds = player.secondsRemaining
+        #expect(paused < 600)
+        use(Sound(left: 400, right: 410, noiseLevel: 0.6))
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(player.controls.timeRemaining == paused)
+        #expect(player.secondsRemaining == seconds)
+        #expect(!player.isPlaying && player.isTimerRunning)
+    }
+
+    @Test func aFavoriteStillMatchesWhileWakeMovesTheBeat() async throws {
+        let defaults = try #require(UserDefaults(suiteName: "PlayerTests"))
+        let favorites = Favorites(defaults: defaults)
+        let first = favorites.add(player.settings.sound, name: "First")
+        let second = favorites.add(other, name: "Second")
+        player.settings.timerMinutes = 10
+        player.settings.ending = .wake
+
+        // Stands in for the last minute, when the beat is most of the way to 16 Hz.
+        try await expectAudio(timer: 60) { player.play() }
+        func hasReached(from beat: Double) -> Bool {
+            let amount = SessionEnding.wake.wakeAmount(remaining: player.controls.timeRemaining)
+            return abs(player.beat.frequency - (beat + (16 - beat) * amount)) < 0.2
+        }
+        #expect(try await eventually { hasReached(from: 6) })
+        #expect(player.beat.frequency > 13)
+        #expect(favorites.match(for: player.settings.sound) == first)
+
+        use(second.sound)
+        #expect(try await eventually { hasReached(from: 4) }, "It moves to the matching point for the new beat")
+        #expect(player.beat.frequency > 12)
+        #expect(favorites.match(for: player.settings.sound) == second)
+        #expect(player.isPlaying)
+        player.pause()
+    }
 }

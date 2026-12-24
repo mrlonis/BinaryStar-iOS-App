@@ -9,14 +9,18 @@ import SwiftUI
 
 struct ContentView: View {
     @Bindable var player: Player
+    let favorites: Favorites
 
     static let margin = 24.0
+    /// How far the star is from the edge of the screen.
+    private static let starMargin = 8.0
     private static let verticalPadding = 8.0
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Whether the rows need more height than the full-size Play button leaves them.
     @State private var isTight = false
+    @State private var isShowingFavorites = false
 
     /// Anyone who chose larger text should get it, so those sizes scroll instead.
     private var canCompact: Bool { dynamicTypeSize <= .large }
@@ -49,6 +53,9 @@ struct ContentView: View {
         .ignoresSafeArea(.keyboard)
         .background(.black)
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $isShowingFavorites) {
+            FavoritesList(player: player, favorites: favorites)
+        }
         // Catches anything that changed while the app was suspended.
         .onChange(of: scenePhase) { if scenePhase == .active { player.refreshHints() } }
     }
@@ -63,7 +70,7 @@ struct ContentView: View {
                 ? .init(spacing: 8, extraHeight: PlayButton.regularSize - PlayButton.compactSize)
                 : nil
         ) {
-            BeatReadout(beat: player.beat)
+            beatRow
 
             WaveDisplay(
                 traces: WaveTraces(left: player.liveTones.left, right: player.liveTones.right),
@@ -93,6 +100,31 @@ struct ContentView: View {
         }
     }
 
+    /// The star floats beside the number, so that it adds no height. At the
+    /// largest text sizes there's no room beside it, so the star goes above.
+    @ViewBuilder private var beatRow: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .trailing, spacing: 0) {
+                star
+                BeatReadout(beat: player.beat)
+            }
+        } else {
+            BeatReadout(
+                beat: player.beat,
+                numberInset: Self.starMargin + FavoritesButton.minimumSize - Self.margin
+            )
+            .overlay(alignment: Alignment(horizontal: .trailing, vertical: .beatNumber)) { star }
+        }
+    }
+
+    private var star: some View {
+        // The settings, not the live tones, which drift during a Wake ending.
+        FavoritesButton(savedName: favorites.match(for: player.settings.sound)?.name) {
+            isShowingFavorites = true
+        }
+        .padding(.trailing, Self.starMargin - Self.margin)
+    }
+
     private func note(_ text: String, symbol: String) -> some View {
         Label(text, systemImage: symbol)
             .font(.footnote)
@@ -102,5 +134,5 @@ struct ContentView: View {
 }
 
 #Preview {
-    ContentView(player: Player())
+    ContentView(player: Player(), favorites: Favorites())
 }

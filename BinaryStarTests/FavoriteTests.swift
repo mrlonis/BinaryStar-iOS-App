@@ -1,0 +1,207 @@
+//
+//  FavoriteTests.swift
+//  BinaryStarTests
+//
+
+import Foundation
+import Testing
+@testable import BinaryStar
+
+private let evening = Sound(left: 200, right: 206, noiseLevel: 0.2)
+private let reading = Sound(left: 100, right: 104, noiseLevel: 0)
+private let bright = Sound(left: 400, right: 410, noiseLevel: 0.6)
+
+@MainActor
+struct FavoriteStorageTests {
+    private let defaults: UserDefaults
+
+    init() throws {
+        // Separate storage, so tests never touch the app's own favorites.
+        defaults = try #require(UserDefaults(suiteName: "FavoriteTests-\(UUID().uuidString)"))
+    }
+
+    /// What the app would show after closing and reopening.
+    private var relaunched: Favorites { Favorites(defaults: defaults) }
+
+    @Test func firstLaunchHasNoFavorites() {
+        #expect(relaunched.all.isEmpty)
+    }
+
+    @Test func everyChangeSurvivesARelaunch() {
+        let favorites = Favorites(defaults: defaults)
+        let first = favorites.add(evening, name: "Evening sit")
+        let second = favorites.add(reading, name: "Reading")
+        let third = favorites.add(bright, name: "Bright")
+        #expect(relaunched.all.map(\.name) == ["Evening sit", "Reading", "Bright"], "New ones go at the end")
+        #expect(relaunched.all.map(\.sound) == [evening, reading, bright])
+        #expect(relaunched.all == favorites.all, "The IDs are the same too")
+
+        favorites.rename(second.id, to: "Books")
+        #expect(relaunched.all.map(\.name) == ["Evening sit", "Books", "Bright"])
+        #expect(relaunched.all[1].sound == reading)
+
+        favorites.move(from: [2], to: 0)
+        #expect(relaunched.all.map(\.name) == ["Bright", "Evening sit", "Books"])
+
+        favorites.delete(first.id)
+        #expect(relaunched.all.map(\.name) == ["Bright", "Books"])
+        favorites.delete(third.id)
+        #expect(relaunched.all.map(\.name) == ["Books"])
+        favorites.delete(second.id)
+        #expect(relaunched.all.isEmpty)
+    }
+
+    @Test func badEntriesAreSkippedAndBadValuesAreCorrected() throws {
+        func entry(_ name: String, left: Any, right: Any, noise: Any) -> [String: Any] {
+            ["id": UUID().uuidString, "name": name, "sound": ["left": left, "right": right, "noiseLevel": noise]]
+        }
+        let good = entry("Good", left: 200, right: 206, noise: 0.2)
+        var withoutName = good
+        withoutName["name"] = nil
+        var withBadID = good
+        withBadID["id"] = "?"
+        let stored: [Any] = [
+            good, withoutName, withBadID, entry("Bad", left: "low", right: 206, noise: 0.2), "text", 5, NSNull(), [good],
+            entry("Too much", left: 5, right: 9_999, noise: 3), entry("Too little", left: 200.04, right: 206, noise: -1),
+        ]
+        defaults.set(try JSONSerialization.data(withJSONObject: stored), forKey: "favorites")
+
+        let all = relaunched.all
+        #expect(all.map(\.name) == ["Good", "Too much", "Too little"])
+        #expect(all.map(\.sound) == [
+            evening,
+            Sound(left: 40, right: 1_000, noiseLevel: 1),
+            Sound(left: 200, right: 206, noiseLevel: 0),
+        ])
+    }
+
+    @Test func unreadableDataIsKeptUntilTheFirstChange() {
+        let unreadable = Data("not favorites".utf8)
+        defaults.set(unreadable, forKey: "favorites")
+        let favorites = Favorites(defaults: defaults)
+        #expect(favorites.all.isEmpty)
+        favorites.delete(UUID())
+        #expect(defaults.data(forKey: "favorites") == unreadable, "Nothing changed, so nothing is written")
+
+        favorites.add(evening, name: "Evening sit")
+        #expect(relaunched.all == favorites.all)
+
+        defaults.set("text", forKey: "favorites")
+        #expect(relaunched.all.isEmpty)
+        #expect(defaults.string(forKey: "favorites") == "text")
+    }
+}
+
+@MainActor
+struct FavoriteNameTests {
+    private let favorites: Favorites
+
+    init() throws {
+        favorites = Favorites(defaults: try #require(UserDefaults(suiteName: "FavoriteTests-\(UUID().uuidString)")))
+    }
+
+    @Test(arguments: [
+        ((200.0, 206.0), "6 Hz beat"),
+        ((200, 206.5), "6.5 Hz beat"),
+        ((200, 200), "0 Hz beat"),
+        ((206, 200), "6 Hz beat"),
+        ((432.5, 428.1), "4.4 Hz beat"),
+        ((40, 999.5), "959.5 Hz beat"),
+    ])
+    func suggestedNameIsTheBeat(tones: (Double, Double), name: String) {
+        #expect(favorites.suggestedName(for: Sound(left: tones.0, right: tones.1, noiseLevel: 0)) == name)
+    }
+
+    @Test func suggestedNameSkipsTakenNames() {
+        favorites.add(evening, name: "6 HZ BEAT")
+        #expect(favorites.suggestedName(for: evening) == "6 Hz beat 2")
+        favorites.add(bright, name: "6 hz beat 2")
+        #expect(favorites.suggestedName(for: evening) == "6 Hz beat 3")
+        #expect(favorites.suggestedName(for: reading) == "4 Hz beat", "Other names don't matter")
+    }
+
+    @Test(arguments: ["", "   ", "\n \t"])
+    func blankNames(blank: String) {
+        let favorite = favorites.add(evening, name: blank)
+        #expect(favorite.name == "6 Hz beat", "Saving uses the suggestion")
+        favorites.rename(favorite.id, to: blank)
+        #expect(favorites.all.map(\.name) == ["6 Hz beat"], "Renaming changes nothing")
+    }
+
+    @Test func namesAreTrimmedAndLimited() {
+        func saved(_ name: String) -> String { favorites.add(evening, name: name).name }
+        #expect(saved(" \n Evening  sit\n ") == "Evening  sit")
+        #expect(saved(String(repeating: "a", count: 40)) == String(repeating: "a", count: 40))
+        #expect(saved("  " + String(repeating: "a", count: 41)) == String(repeating: "a", count: 40))
+        #expect(saved(String(repeating: "a", count: 39) + " b") == String(repeating: "a", count: 39), "No space is left at the cut")
+        // Each family is one character made of seven code points.
+        #expect(saved(String(repeating: "👨‍👩‍👧‍👦", count: 41)) == String(repeating: "👨‍👩‍👧‍👦", count: 40))
+    }
+
+    @Test func typedNamesMayRepeat() {
+        let first = favorites.add(evening, name: "Same")
+        let second = favorites.add(reading, name: "Same")
+        #expect(favorites.all.map(\.name) == ["Same", "Same"])
+        favorites.rename(second.id, to: "Other")
+        #expect(favorites.all.map(\.name) == ["Same", "Other"])
+        favorites.rename(second.id, to: "Same")
+        favorites.delete(second.id)
+        #expect(favorites.all == [first])
+    }
+}
+
+@MainActor
+struct FavoriteMatchTests {
+    private let defaults: UserDefaults
+
+    init() throws {
+        defaults = try #require(UserDefaults(suiteName: "FavoriteTests-\(UUID().uuidString)"))
+    }
+
+    @Test func everyNoiseLevelMatchesAfterARelaunch() {
+        for percent in 0...100 {
+            // Two ways to reach the same percentage that can differ in the last digit.
+            for level in [Double(percent) * 0.01, Double(percent) / 100] {
+                let defaults = defaults
+                defaults.removeObject(forKey: "favorites")
+                var settings = Settings()
+                settings.noiseLevel = level
+                settings.save(to: defaults)
+                let favorite = Favorites(defaults: defaults).add(settings.sound, name: "Saved")
+
+                let relaunched = Favorites(defaults: defaults)
+                #expect(relaunched.match(for: Settings(from: defaults).sound) == favorite, "\(percent)%")
+                settings.noiseLevel = level > 0.5 ? level - 0.01 : level + 0.01
+                #expect(relaunched.match(for: settings.sound) == nil, "\(percent)% and 1% away")
+            }
+        }
+    }
+
+    @Test func onlyTheSameTonesMatch() {
+        let favorites = Favorites(defaults: defaults)
+        let favorite = favorites.add(Sound(left: 200.3, right: 206.7, noiseLevel: 0.2), name: "Saved")
+        var settings = Settings()
+        settings.leftFrequency = 200.1 + 0.2
+        settings.rightFrequency = 206.7
+        #expect(favorites.match(for: settings.sound) == favorite)
+
+        for (left, right) in [(200.4, 206.7), (200.2, 206.7), (200.3, 206.8), (200.3, 206.6), (206.7, 200.3)] {
+            settings.leftFrequency = left
+            settings.rightFrequency = right
+            #expect(favorites.match(for: settings.sound) == nil, "\(left) and \(right) Hz")
+        }
+    }
+
+    @Test func theTimerPlaysNoPart() {
+        let favorites = Favorites(defaults: defaults)
+        var settings = Settings()
+        let favorite = favorites.add(settings.sound, name: "Saved")
+        for minutes in Settings.timerOptions {
+            for ending in [SessionEnding.sleep, .wake] {
+                settings.timerMinutes = minutes
+                settings.ending = ending
+                #expect(favorites.match(for: settings.sound) == favorite)
+            }
+        }
+    }
+}

@@ -9,6 +9,45 @@ import Foundation
 import Testing
 import XCUIAutomation
 
+/// A favorite for the app to start with.
+private struct SavedFavorite {
+    let name: String
+    let left: Double
+    let right: Double
+    let noise: Double
+
+    /// What VoiceOver says for its row in the list.
+    let label: String
+
+    /// The first one matches the settings that every test starts with.
+    static let examples = [
+        SavedFavorite(
+            name: "Evening sit", left: 200, right: 206, noise: 0.2,
+            label: "Evening sit, left 200 hertz, right 206 hertz, pink noise 20 percent, 6 hertz beat"
+        ),
+        SavedFavorite(
+            name: "A long name that needs a second line", left: 432.5, right: 428.1, noise: 1,
+            label: "A long name that needs a second line, left 432.5 hertz, right 428.1 hertz, pink noise 100 percent, 4.4 hertz beat"
+        ),
+        SavedFavorite(
+            name: "Reading", left: 100, right: 104, noise: 0,
+            label: "Reading, left 100 hertz, right 104 hertz, pink noise 0 percent, 4 hertz beat"
+        ),
+    ]
+
+    /// Stored data has to be written as hex in a launch argument, such as "<5b5d>".
+    static func launchArgument(for favorites: [SavedFavorite]) throws -> String {
+        let entries = favorites.map { favorite -> [String: Any] in
+            [
+                "id": UUID().uuidString, "name": favorite.name,
+                "sound": ["left": favorite.left, "right": favorite.right, "noiseLevel": favorite.noise],
+            ]
+        }
+        let data = try JSONSerialization.data(withJSONObject: entries)
+        return "<\(data.map { String(format: "%02x", $0) }.joined())>"
+    }
+}
+
 /// One at a time, because the tests share a single app.
 @MainActor
 @Suite(.serialized)
@@ -16,10 +55,13 @@ struct BinaryStarUITests {
     let app = XCUIApplication()
 
     /// Launch arguments override saved settings, so every test starts the same.
-    private func launch(timerMinutes: Int = 0, wake: Bool = false, _ extraArguments: [String] = []) async throws {
+    private func launch(
+        timerMinutes: Int = 0, wake: Bool = false, favorites: [SavedFavorite] = [], _ extraArguments: [String] = []
+    ) async throws {
         app.launchArguments = [
             "-leftFrequency", "200", "-rightFrequency", "206", "-noiseLevel", "0.2",
             "-timerMinutes", "\(timerMinutes)", "-timerEnding", wake ? "1" : "0",
+            "-favorites", try SavedFavorite.launchArgument(for: favorites),
         ] + extraArguments
         app.launch()
         try #require(await eventually(within: 10) { app.buttons["playButton"].exists })
@@ -199,6 +241,227 @@ struct BinaryStarUITests {
         #expect(menu.label == menuLabel)
         #expect(menu.isEnabled && menu.isHittable)
     }
+
+    // MARK: - Favorites
+
+    private var star: XCUIElement { app.buttons["favoritesButton"] }
+    private var saveRow: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save current settings'")).firstMatch
+    }
+
+    private func openFavorites() async throws {
+        star.tap()
+        let bar = app.navigationBars["Favorites"]
+        try #require(await eventually { bar.exists })
+        try await waitUntilStill(bar)
+    }
+
+    /// A tap doesn't land on a sheet that's still opening, or a list that's still scrolling.
+    private func waitUntilStill(_ element: XCUIElement) async throws {
+        var last = CGRect.null
+        try #require(await eventually {
+            defer { last = element.exists ? element.frame : .null }
+            return element.exists && element.frame == last
+        })
+    }
+
+    /// Types into the name alert, or accepts what's there, and then saves.
+    private func saveName(_ name: String? = nil) async throws {
+        let field = app.alerts.textFields.firstMatch
+        try #require(await eventually { field.exists })
+        if let name { field.typeText(name) }
+        app.alerts.buttons["Save"].tap()
+        try #require(await eventually { !app.alerts.firstMatch.exists })
+    }
+
+    private func swipe(_ label: String, thenTap action: String) async throws {
+        app.buttons[label].swipeLeft()
+        let button = app.buttons[action]
+        try #require(await eventually { button.isHittable })
+        button.tap()
+    }
+
+    @Test func savingAndUsingAFavorite() async throws {
+        try await launch()
+        #expect(star.label == "Favorites")
+        #expect(star.value as? String == "Current settings not saved")
+        try await openFavorites()
+        #expect(app.staticTexts["No favorites yet"].exists)
+        #expect(!app.buttons["Edit"].exists, "There's nothing to edit")
+
+        saveRow.tap()
+        try #require(await eventually { app.alerts["Save favorite"].exists })
+        #expect(app.alerts.staticTexts["Left 200 · Right 206 · Noise 20%"].exists)
+        #expect(app.alerts.textFields.firstMatch.value as? String == "6 Hz beat")
+        try await saveName()
+
+        // The list stays open.
+        let favorite = app.buttons["6 Hz beat, left 200 hertz, right 206 hertz, pink noise 20 percent, 6 hertz beat"]
+        #expect(try await eventually { favorite.exists && favorite.isSelected })
+        #expect(app.staticTexts["Current settings are saved, as 6 Hz beat"].exists)
+        #expect(!saveRow.exists, "The same settings can't be saved twice")
+        #expect(app.buttons["Edit"].exists && !app.staticTexts["No favorites yet"].exists)
+        app.buttons["Close"].tap()
+        #expect(try await eventually { star.isHittable && star.value as? String == "Current settings saved as 6 Hz beat" })
+
+        for slider in [app.sliders["Left ear slider"], app.sliders["Noise slider"]] {
+            slider.coordinate(withNormalizedOffset: CGVector(dx: slider.identifier == "Noise slider" ? 0.2 : 0.5, dy: 0.5))
+                .press(forDuration: 0.1, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
+        }
+        // XCTest drops a tap that comes too soon after a drag.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(try await eventually { star.value as? String == "Current settings not saved" })
+        #expect(app.buttons["Left ear readout"].label != "Left ear, 200 hertz")
+        #expect(app.sliders["Noise slider"].value as? String != "20%")
+
+        try await openFavorites()
+        #expect(!favorite.isSelected)
+        favorite.tap()
+        #expect(try await eventually { star.isHittable }, "The list closes")
+        #expect(star.value as? String == "Current settings saved as 6 Hz beat")
+        #expect(app.buttons["Left ear readout"].label == "Left ear, 200 hertz")
+        #expect(app.buttons["Right ear readout"].label == "Right ear, 206 hertz")
+        #expect(app.sliders["Noise slider"].value as? String == "20%")
+        #expect(app.buttons["playButton"].label == "Play", "Nothing starts playing")
+    }
+
+    @Test func typedNamesReplaceTheSuggestion() async throws {
+        try await launch()
+        try await openFavorites()
+        saveRow.tap()
+        try await saveName("Morning")
+        #expect(try await eventually { app.staticTexts["Current settings are saved, as Morning"].exists })
+
+        try await swipe("Morning, left 200 hertz, right 206 hertz, pink noise 20 percent, 6 hertz beat", thenTap: "Rename")
+        try #require(await eventually { app.alerts["Rename favorite"].exists })
+        #expect(app.alerts.textFields.firstMatch.value as? String == "Morning")
+        try await saveName("Night")
+        #expect(try await eventually { app.staticTexts["Current settings are saved, as Night"].exists })
+    }
+
+    @Test func deletingFavorites() async throws {
+        let labels = SavedFavorite.examples.map(\.label)
+        try await launch(favorites: SavedFavorite.examples)
+        #expect(star.value as? String == "Current settings saved as Evening sit")
+        try await openFavorites()
+
+        // By swiping. The matching one goes, so the settings are no longer saved.
+        try await swipe(labels[0], thenTap: "Delete")
+        #expect(try await eventually { !app.buttons[labels[0]].exists && saveRow.exists })
+
+        // In edit mode, where a tap doesn't use a favorite and the save row is off.
+        app.buttons["Edit"].tap()
+        #expect(try await eventually { app.buttons["Done"].exists && !app.buttons["Close"].exists })
+        try await waitUntilStill(saveRow)
+        #expect(!saveRow.isEnabled)
+        #expect(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder'")).count == 2)
+        // While editing, iOS 27 puts "Remove" at the start of each row's label.
+        func row(_ label: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label IN %@", [label, "Remove, \(label)"])).firstMatch
+        }
+        row(labels[1]).tap()
+        try await Task.sleep(for: .seconds(1))
+        #expect(app.buttons["Done"].exists, "The list stays open")
+        for label in labels[1...] {
+            // On iOS 18, the red button has no element of its own, so this taps where it is.
+            row(label).coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                .withOffset(CGVector(dx: 27, dy: 0)).tap()
+            let delete = app.buttons["Delete"]
+            try #require(await eventually { delete.isHittable })
+            delete.tap()
+            #expect(try await eventually { !row(label).exists })
+        }
+
+        // Deleting the last one leaves edit mode.
+        #expect(try await eventually { app.staticTexts["No favorites yet"].exists && app.buttons["Close"].exists })
+        #expect(!app.buttons["Edit"].exists && !app.buttons["Done"].exists)
+        #expect(saveRow.isEnabled)
+        app.buttons["Close"].tap()
+        #expect(try await eventually { star.isHittable })
+        #expect(star.value as? String == "Current settings not saved")
+        #expect(app.buttons["Left ear readout"].label == "Left ear, 200 hertz", "The sound never changed")
+    }
+
+    @Test func draggingReordersFavorites() async throws {
+        let labels = SavedFavorite.examples.map(\.label)
+        try await launch(favorites: SavedFavorite.examples)
+        try await openFavorites()
+        app.buttons["Edit"].tap()
+        let handles = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder'"))
+        try #require(await eventually { handles.count == 3 })
+        try await waitUntilStill(handles.element(boundBy: 2))
+        let first = handles.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -0.5))
+        handles.element(boundBy: 2).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.5, thenDragTo: first)
+        app.buttons["Done"].tap()
+        #expect(try await eventually {
+            let tops = [labels[2], labels[0], labels[1]].map { app.buttons[$0] }.filter(\.exists).map(\.frame.minY)
+            return tops.count == 3 && tops == tops.sorted()
+        }, "The last one is now first")
+    }
+
+    @Test func starIsEasyToTapBesideTheLongestBeat() async throws {
+        try await launch()
+        let beat = app.descendants(matching: .any)["Beat"].firstMatch
+        let waves = app.images["Left ear, right ear, and combined waves"].frame
+        let left = app.buttons["Left ear readout"]
+        try await type("40", into: left)
+        #expect(try await eventually { left.isHittable && left.label == "Left ear, 40 hertz" })
+        try await type("999.5", into: app.buttons["Right ear readout"])
+        #expect(try await eventually { beat.label.hasPrefix("959.5 hertz beat") })
+        #expect(app.images["Left ear, right ear, and combined waves"].frame == waves, "A long reading moves nothing below it")
+        #expect(abs(beat.frame.midX - app.frame.midX) < 1)
+        #expect(star.isHittable)
+        #expect(star.frame.width >= 44 && star.frame.height >= 44)
+        #expect(abs(app.frame.maxX - star.frame.maxX - 8) < 1)
+    }
+
+    @Test func largestTextSizeReachesTheFavorites() async throws {
+        try await launch(favorites: SavedFavorite.examples, [
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ])
+        #expect(star.isHittable)
+        #expect(star.frame.maxY <= app.descendants(matching: .any)["Beat"].firstMatch.frame.minY, "It's on its own line")
+        try await openFavorites()
+        let last = app.buttons[SavedFavorite.examples[2].label]
+        var isReachable = false
+        for _ in 0..<8 where !isReachable {
+            isReachable = try await eventually(within: 1) { last.exists && last.isHittable }
+            if !isReachable { app.swipeUp() }
+        }
+        try #require(isReachable)
+        try await waitUntilStill(last)
+        last.tap()
+        #expect(try await eventually { star.isHittable && star.value as? String == "Current settings saved as Reading" })
+    }
+
+    /// Shows at most one favorite. The audit enlarges the text as it measures,
+    /// and on iOS 18 it misreports any row that this pushes off the screen.
+    @Test(arguments: [nil, 0, 1])
+    func favoritesPassTheAccessibilityAudit(example: Int?) async throws {
+        try await launch(favorites: example.map { [SavedFavorite.examples[$0]] } ?? [])
+        try await openFavorites()
+        let problems = try await auditIssues().filter { !isFalseAlarm($0) }.map { issue in
+            "\(issue.detailedDescription) [\(issue.element.map { "\($0) \($0.frame)" } ?? "no element")]"
+        }
+        #expect(problems.isEmpty, "\(problems.joined(separator: "\n"))")
+    }
+
+    /// Issues with parts of the list that the system draws.
+    private func isFalseAlarm(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
+        let label = issue.element?.label
+        if label == "Edit" || label == "Close" {
+            // The system limits how much toolbar text grows.
+            if issue.auditType == .dynamicType { return true }
+            // White text on dark glass, which the audit can't measure.
+            if #available(iOS 26, *) { return issue.auditType == .contrast }
+            return false
+        }
+        // The element includes the star above the text, so it doesn't grow as text would.
+        return label == "No favorites yet" && issue.auditType == .textClipped
+    }
+
+    // MARK: - Helpers
 
     /// Starts the timer and then pauses it, which is when Reset appears.
     private func pauseTimer() async throws {
