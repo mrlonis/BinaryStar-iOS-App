@@ -24,6 +24,12 @@ struct FavoritesList: View {
     private var match: Favorite? { favorites.match(for: sound) }
     private var isEditing: Bool { editMode.isEditing }
 
+    /// Before iOS 26, toolbar text uses the accent color, which is too dim
+    /// against the sheet. Later versions already draw it in white.
+    private var toolbarTint: Color? {
+        if #available(iOS 26, *) { nil } else { .primary }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -50,16 +56,15 @@ struct FavoritesList: View {
             }
             .navigationTitle("Favorites")
             .navigationBarTitleDisplayMode(.inline)
-            // The accent color is too dim against the sheet for text this size.
             .toolbar {
                 if !favorites.all.isEmpty {
                     ToolbarItem(placement: .topBarLeading) {
-                        EditButton().tint(.primary)
+                        EditButton().tint(toolbarTint)
                     }
                 }
                 if !isEditing {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Close") { dismiss() }.tint(.primary)
+                        Button("Close") { dismiss() }.tint(toolbarTint)
                     }
                 }
             }
