@@ -18,7 +18,7 @@ struct WaveDisplay: View {
         let isMoving = isPlaying && !reduceMotion && scenePhase == .active
         TimelineView(.animation(minimumInterval: 1 / 30, paused: !isMoving)) { timeline in
             let scroll = scroller.scroll(at: timeline.date, isMoving: isMoving, showing: traces)
-            TraceStack(spacing: 6) {
+            GrowingStack(spacing: 6) {
                 trace("Left ear", color: .leftEar, heights: 26...38) { context, size in
                     drawTone(cycles: traces.leftCycles, phase: scroll.left, color: .leftEar, in: context, size: size)
                 }
@@ -99,48 +99,5 @@ struct WaveDisplay: View {
             lastDate = date
             return scroll
         }
-    }
-}
-
-/// Stacks the traces at their smallest heights, then shares out any spare
-/// height in proportion, so that they all reach full size together.
-private struct TraceStack: Layout {
-    let spacing: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let heights = heights(in: proposal, of: subviews)
-        return CGSize(
-            width: proposal.replacingUnspecifiedDimensions().width,
-            height: heights.reduce(0, +) + totalSpacing(subviews)
-        )
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var y = bounds.minY
-        for (subview, height) in zip(subviews, heights(in: ProposedViewSize(bounds.size), of: subviews)) {
-            subview.place(
-                at: CGPoint(x: bounds.minX, y: y),
-                proposal: ProposedViewSize(width: bounds.width, height: height)
-            )
-            y += height + spacing
-        }
-    }
-
-    private func heights(in proposal: ProposedViewSize, of subviews: Subviews) -> [CGFloat] {
-        func heights(offering height: CGFloat) -> [CGFloat] {
-            subviews.map { $0.sizeThatFits(ProposedViewSize(width: proposal.width, height: height)).height }
-        }
-        let smallest = heights(offering: 0)
-        let largest = heights(offering: .infinity)
-        let room = largest.reduce(0, +) - smallest.reduce(0, +)
-        guard room > 0, let available = proposal.height else { return smallest }
-
-        let spare = available - smallest.reduce(0, +) - totalSpacing(subviews)
-        let growth = min(max(spare / room, 0), 1)
-        return zip(smallest, largest).map { $0 + ($1 - $0) * growth }
-    }
-
-    private func totalSpacing(_ subviews: Subviews) -> CGFloat {
-        spacing * CGFloat(max(subviews.count - 1, 0))
     }
 }

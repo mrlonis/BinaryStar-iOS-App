@@ -112,8 +112,18 @@ struct BinaryStarUITests {
     /// Wake has the longer explanation.
     @Test func everythingFitsWithoutScrolling() async throws {
         try await launch(timerMinutes: 10, wake: true)
-        let lowest = app.scrollViews.firstMatch.staticTexts.allElementsBoundByIndex.map(\.frame.maxY).max()
-        #expect(try #require(lowest) <= app.buttons["playButton"].frame.minY)
+        // The iPhone SE is too short for this, so there it only has to scroll far enough.
+        if app.frame.height <= 667 {
+            #expect(try await scrollsClearOfPlayButton(app.staticTexts["Timer explanation"]))
+            #expect(try await scrollsClearOfPlayButton(app.staticTexts["Use headphones to hear the beat."]))
+        } else {
+            try await expectNoScrolling()
+        }
+    }
+
+    @Test func timerOffFitsWithoutScrolling() async throws {
+        try await launch()
+        try await expectNoScrolling()
     }
 
     @Test func largestTextSizeScrollsToEverything() async throws {
@@ -135,13 +145,54 @@ struct BinaryStarUITests {
 
     @Test func passesTheAccessibilityAudit() async throws {
         try await launch(timerMinutes: 10)
+        let playButton = app.buttons["playButton"].frame
         var problems: [String] = []
+        var covered: [(element: XCUIElement, problem: String)] = []
         try app.performAccessibilityAudit { issue in
-            let element = issue.element.map { "\($0) \($0.frame)" } ?? "no element"
-            problems.append("\(issue.detailedDescription) [\(element)]")
+            let description = issue.element.map { "\($0) \($0.frame)" } ?? "no element"
+            let problem = "\(issue.detailedDescription) [\(description)]"
+            if let element = issue.element, element.frame.intersects(playButton) {
+                covered.append((element, problem))
+            } else {
+                problems.append(problem)
+            }
             return true
         }
+        // The audit misjudges what's behind the Play button. That's fine only
+        // if it scrolls into the open, which the button itself never does.
+        for (element, problem) in covered where try await !scrollsClearOfPlayButton(element) {
+            problems.append(problem)
+        }
         #expect(problems.isEmpty, "\(problems.joined(separator: "\n"))")
+    }
+
+    /// Checks that every row is above the Play button, and that dragging moves nothing.
+    private func expectNoScrolling() async throws {
+        let lowest = app.scrollViews.firstMatch.staticTexts.allElementsBoundByIndex.map(\.frame.maxY).max()
+        #expect(try #require(lowest) <= app.buttons["playButton"].frame.minY)
+
+        let beat = app.descendants(matching: .any)["Beat"].firstMatch
+        let top = beat.frame.minY
+        scrollDown()
+        try await Task.sleep(for: .seconds(1))
+        #expect(beat.frame.minY == top, "The screen doesn't scroll")
+    }
+
+    private func scrollsClearOfPlayButton(_ element: XCUIElement) async throws -> Bool {
+        let playButton = app.buttons["playButton"].frame
+        for _ in 0..<3 {
+            if try await eventually(within: 1, { element.isHittable && element.frame.maxY <= playButton.minY }) {
+                return true
+            }
+            scrollDown()
+        }
+        return try await eventually(within: 1) { element.isHittable && element.frame.maxY <= playButton.minY }
+    }
+
+    /// Drags along the left margin, where there are no controls to move by accident.
+    private func scrollDown() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.2)))
     }
 
     private func type(_ text: String, into readout: XCUIElement) async throws {

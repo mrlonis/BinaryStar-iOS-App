@@ -6,15 +6,19 @@
 import SwiftUI
 
 struct PlayButton: View {
+    static let regularSize = 72.0
+    static let compactSize = 60.0
+
     let isPlaying: Bool
+    let size: Double
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                .font(.system(size: 30))
+                .font(.system(size: size * 5 / 12))
                 .foregroundStyle(.white)
-                .frame(width: 72, height: 72)
+                .frame(width: size, height: size)
                 .background(.tint, in: .circle)
                 .contentShape(.circle)
         }
