@@ -37,7 +37,8 @@ nonisolated struct BinauralGenerator {
     static var fadeInDuration: Double { 1.5 }
     static var fadeOutDuration: Double { 0.5 }
     static var smoothingDuration: Double { 0.05 }
-    /// How long one kind of noise takes to fade into another.
+    /// How long one kind of noise takes to fade into another. If the level
+    /// changes at the same time, it takes this long too.
     static var noiseSwitchDuration: Double { 1 }
     /// The least time the ending's volume or beat may take to cross its whole
     /// range. Normal endings are far slower than this. It matters when the timer
@@ -56,6 +57,8 @@ nonisolated struct BinauralGenerator {
     private var right: Ear
     private var noiseLevel: LinearRamp
     private var noiseMix: NoiseMix
+    /// The sound that was last asked for. The mix may still be on its way there.
+    private var noiseType: NoiseType
     // Separate clocks, because both oceans are heard while one fades into the other.
     private var swellsClock: WaveClock
     private var surfClock: WaveClock
@@ -79,6 +82,7 @@ nonisolated struct BinauralGenerator {
         right = Ear(frequency: targets.tones.right, sampleRate: sampleRate, noiseSeed: Self.noiseSeeds.right)
         noiseLevel = LinearRamp(targets.noiseLevel, duration: Self.smoothingDuration, sampleRate: sampleRate)
         noiseMix = NoiseMix(targets.noiseType, sampleRate: sampleRate)
+        noiseType = targets.noiseType
         var waveSeeds = SeedSequence(waveSeed)
         swellsClock = WaveClock(.swells, seed: waveSeeds.next(), sampleRate: sampleRate)
         surfClock = WaveClock(.surf, seed: waveSeeds.next(), sampleRate: sampleRate)
@@ -116,10 +120,19 @@ nonisolated struct BinauralGenerator {
         } else {
             left.glide(to: targets.tones.left, wakeFrequency: wakeTones.left)
             right.glide(to: targets.tones.right, wakeFrequency: wakeTones.right)
-            // At 0% there's nothing to fade out, so the new sound starts by itself.
-            if noiseLevel.value == 0 { noiseMix.jump(to: targets.noiseType) }
-            noiseLevel.glide(to: targets.noiseLevel)
+            if noiseLevel.value == 0 {
+                // There's nothing to fade out, so the new sound starts by itself.
+                noiseMix.jump(to: targets.noiseType)
+                noiseLevel.glide(to: targets.noiseLevel)
+            } else if targets.noiseType != noiseType {
+                // A favorite can change the level too. At the usual speed, the old
+                // sound would jump to the new one's level before fading out.
+                noiseLevel.glide(to: targets.noiseLevel, length: noiseMix.switchLength)
+            } else {
+                noiseLevel.glide(to: targets.noiseLevel)
+            }
         }
+        noiseType = targets.noiseType
 
         var frame = 0
         while frame < frameCount {
@@ -247,19 +260,18 @@ private nonisolated struct NoiseSources {
     }
 }
 
-/// Moves a value to its target in a straight line over a fixed time, so that
-/// changes don't click.
+/// Moves a value to its target in a straight line, so that changes don't click.
 private nonisolated struct LinearRamp {
     private(set) var value: Double
     private var target: Double
     private var step = 0.0
     private var remaining = 0
-    private let length: Int
+    private let usualLength: Int
 
     init(_ value: Double, duration: Double, sampleRate: Double) {
         self.value = value
         target = value
-        length = max(1, Int(duration * sampleRate))
+        usualLength = max(1, Int(duration * sampleRate))
     }
 
     mutating func jump(to newTarget: Double) {
@@ -268,11 +280,13 @@ private nonisolated struct LinearRamp {
         remaining = 0
     }
 
-    mutating func glide(to newTarget: Double) {
+    /// Takes the usual time unless given another length in samples. Asking for the
+    /// same target again changes nothing, so a glide keeps the length it began with.
+    mutating func glide(to newTarget: Double, length: Int? = nil) {
         guard newTarget != target else { return }
         target = newTarget
-        step = (target - value) / Double(length)
-        remaining = length
+        remaining = length ?? usualLength
+        step = (target - value) / Double(remaining)
     }
 
     mutating func next() -> Double {

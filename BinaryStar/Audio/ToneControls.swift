@@ -32,8 +32,7 @@ nonisolated final class ToneControls: Sendable {
 
     private let leftFrequency: Atomic<Double>
     private let rightFrequency: Atomic<Double>
-    private let noiseLevel: Atomic<Double>
-    private let noiseType: Atomic<NoiseType>
+    private let noise: Atomic<Noise>
     private let ending: Atomic<SessionEnding>
     /// The time a restarted timer counts down from. Infinite when it's off.
     private let sessionLength: Atomic<Double>
@@ -49,8 +48,7 @@ nonisolated final class ToneControls: Sendable {
     init(_ settings: Settings) {
         leftFrequency = Atomic(settings.leftFrequency)
         rightFrequency = Atomic(settings.rightFrequency)
-        noiseLevel = Atomic(settings.noiseLevel)
-        noiseType = Atomic(settings.noiseType)
+        noise = Atomic(Noise(type: settings.noiseType, level: settings.noiseLevel))
         ending = Atomic(settings.ending)
         sessionLength = Atomic(settings.sessionLength)
         reportedTimeRemaining = Atomic(settings.sessionLength)
@@ -59,11 +57,7 @@ nonisolated final class ToneControls: Sendable {
     func apply(_ settings: Settings) {
         leftFrequency.store(settings.leftFrequency, ordering: .relaxed)
         rightFrequency.store(settings.rightFrequency, ordering: .relaxed)
-        // The type goes first, and `targets` reads it last. So the audio thread
-        // never sees a new level without its type, which would briefly be the
-        // wrong sound when a favorite raises the level from 0%.
-        noiseType.store(settings.noiseType, ordering: .relaxed)
-        noiseLevel.store(settings.noiseLevel, ordering: .releasing)
+        noise.store(Noise(type: settings.noiseType, level: settings.noiseLevel), ordering: .relaxed)
         ending.store(settings.ending, ordering: .relaxed)
     }
 
@@ -128,14 +122,14 @@ nonisolated final class ToneControls: Sendable {
     // MARK: - Audio thread
 
     func targets(for command: Command) -> ToneTargets {
-        let noiseLevel = noiseLevel.load(ordering: .acquiring)
+        let noise = noise.load(ordering: .relaxed)
         return ToneTargets(
             tones: TonePair(
                 left: leftFrequency.load(ordering: .relaxed),
                 right: rightFrequency.load(ordering: .relaxed)
             ),
-            noiseLevel: noiseLevel,
-            noiseType: noiseType.load(ordering: .relaxed),
+            noiseLevel: noise.level,
+            noiseType: noise.type,
             ending: ending.load(ordering: .relaxed),
             isPlaying: command.action == .play
         )
@@ -155,5 +149,29 @@ nonisolated final class ToneControls: Sendable {
         reportedTimeRemaining.store(timeRemaining, ordering: .relaxed)
         reportedWakeAmount.store(wakeAmount, ordering: .relaxed)
         reportedTimerNumber.store(timerNumber, ordering: .releasing)
+    }
+}
+
+/// The kind of noise and its level, stored as one atomic value.
+///
+/// With an atomic for each, the audio thread could catch a favorite halfway: its
+/// sound with the old level. That looks the same as choosing a sound and then
+/// moving the slider, but the level has to move at a different speed.
+private nonisolated struct Noise: AtomicRepresentable {
+    var type: NoiseType
+    var level: Double
+
+    static func encodeAtomicRepresentation(_ noise: consuming Noise) -> WordPair.AtomicRepresentation {
+        WordPair.encodeAtomicRepresentation(
+            WordPair(first: UInt(noise.type.rawValue), second: UInt(noise.level.bitPattern))
+        )
+    }
+
+    static func decodeAtomicRepresentation(_ storage: consuming WordPair.AtomicRepresentation) -> Noise {
+        let words = WordPair.decodeAtomicRepresentation(storage)
+        return Noise(
+            type: NoiseType(rawValue: UInt8(truncatingIfNeeded: words.first)) ?? .pink,
+            level: Double(bitPattern: UInt64(words.second))
+        )
     }
 }

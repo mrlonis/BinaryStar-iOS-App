@@ -17,10 +17,13 @@ nonisolated struct NoiseMix {
     private(set) var brown: Share
     private(set) var oceanSwells: Share
     private(set) var oceanSurf: Share
+    /// How many samples one sound takes to fade into another.
+    let switchLength: Int
 
     /// Starts with only this sound.
     init(_ type: NoiseType, sampleRate: Double) {
-        let share = Share(length: max(1, Int(BinauralGenerator.noiseSwitchDuration * sampleRate)))
+        switchLength = max(1, Int(BinauralGenerator.noiseSwitchDuration * sampleRate))
+        let share = Share(length: switchLength)
         white = share
         pink = share
         brown = share
