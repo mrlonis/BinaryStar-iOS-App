@@ -10,12 +10,13 @@ nonisolated struct ToneTargets: Equatable, Sendable {
     var tones = TonePair(left: 200, right: 206)
     /// 0 to 1.
     var noiseLevel = 0.2
+    var noiseType = NoiseType.pink
     /// Only matters while the generator has a time limit.
     var ending = SessionEnding.sleep
     var isPlaying = false
 }
 
-/// Fills plain buffers with one tone per ear plus pink noise, and runs the
+/// Fills plain buffers with one tone per ear plus noise, and runs the
 /// session timer by counting the samples it plays.
 ///
 /// Knows nothing about `AVAudioEngine`, so tests can render from it directly.
@@ -27,18 +28,24 @@ nonisolated struct BinauralGenerator {
 
     /// Peak level of each tone, where 1.0 is the loudest possible sample.
     static var toneLevel: Double { 0.25 }
-    /// Average (RMS) noise level at 100%. Peaks reach `noiseCap` about once in
-    /// several minutes, so the cap is a safety net and not part of the sound.
+    /// Average (RMS) level of pink noise at 100%. `NoiseType` has the other
+    /// sounds' levels. Peaks reach `noiseCap` about once in several minutes, so
+    /// the cap is a safety net and not part of the sound.
     static var noiseLevel: Double { 0.125 }
     /// Tone and noise together can't exceed 0.25 + 0.7 = 0.95.
     static var noiseCap: Double { 0.7 }
     static var fadeInDuration: Double { 1.5 }
     static var fadeOutDuration: Double { 0.5 }
     static var smoothingDuration: Double { 0.05 }
+    /// How long one kind of noise takes to fade into another.
+    static var noiseSwitchDuration: Double { 1 }
     /// The least time the ending's volume or beat may take to cross its whole
     /// range. Normal endings are far slower than this. It matters when the timer
     /// changes partway through one, which would otherwise be a sudden jump.
     static var sessionGlideDuration: Double { 1.5 }
+    /// Each ear's starting point for its random numbers. Changing these would
+    /// change how pink noise sounds in favorites that are already saved.
+    static var noiseSeeds: (left: UInt64, right: UInt64) { (0x9E37_79B9_7F4A_7C15, 0xD1B5_4A32_D192_ED03) }
 
     /// Seconds of playing left. Infinite when there's no timer.
     var timeRemaining = Double.infinity
@@ -48,6 +55,10 @@ nonisolated struct BinauralGenerator {
     private var left: Ear
     private var right: Ear
     private var noiseLevel: LinearRamp
+    private var noiseMix: NoiseMix
+    // Separate clocks, because both oceans are heard while one fades into the other.
+    private var swellsClock: WaveClock
+    private var surfClock: WaveClock
     /// Position in the play/stop fade: 0 is silent, 1 is full level.
     private var fade = 0.0
     private let fadeInStep: Double
@@ -59,11 +70,18 @@ nonisolated struct BinauralGenerator {
     /// True once a fade-out or a timed session has finished and nothing is audible.
     var isSilent: Bool { fade == 0 }
 
-    init(sampleRate: Double) {
+    /// The wave seed decides when ocean waves come and how large they are. Real
+    /// playback needs a random one, or every session would begin with the same waves.
+    /// It mustn't be 0, which would give the clocks the same seeds as the left ear.
+    init(sampleRate: Double, waveSeed: UInt64 = 1) {
         let targets = ToneTargets()
-        left = Ear(frequency: targets.tones.left, sampleRate: sampleRate, noiseSeed: 0x9E37_79B9_7F4A_7C15)
-        right = Ear(frequency: targets.tones.right, sampleRate: sampleRate, noiseSeed: 0xD1B5_4A32_D192_ED03)
+        left = Ear(frequency: targets.tones.left, sampleRate: sampleRate, noiseSeed: Self.noiseSeeds.left)
+        right = Ear(frequency: targets.tones.right, sampleRate: sampleRate, noiseSeed: Self.noiseSeeds.right)
         noiseLevel = LinearRamp(targets.noiseLevel, duration: Self.smoothingDuration, sampleRate: sampleRate)
+        noiseMix = NoiseMix(targets.noiseType, sampleRate: sampleRate)
+        var waveSeeds = SeedSequence(waveSeed)
+        swellsClock = WaveClock(.swells, seed: waveSeeds.next(), sampleRate: sampleRate)
+        surfClock = WaveClock(.surf, seed: waveSeeds.next(), sampleRate: sampleRate)
         fadeInStep = 1 / (Self.fadeInDuration * sampleRate)
         fadeOutStep = 1 / (Self.fadeOutDuration * sampleRate)
         sessionGain = RateLimited(1, fullRangeDuration: Self.sessionGlideDuration, sampleRate: sampleRate)
@@ -89,11 +107,17 @@ nonisolated struct BinauralGenerator {
             left.jump(to: targets.tones.left, wakeFrequency: wakeTones.left)
             right.jump(to: targets.tones.right, wakeFrequency: wakeTones.right)
             noiseLevel.jump(to: targets.noiseLevel)
+            noiseMix.jump(to: targets.noiseType)
+            // An ocean that was playing before begins again with a new wave.
+            swellsClock.stop()
+            surfClock.stop()
             sessionGain.jump(to: targets.ending.gain(remaining: timeRemaining))
             wakeGlide.jump(to: targets.ending.wakeAmount(remaining: timeRemaining))
         } else {
             left.glide(to: targets.tones.left, wakeFrequency: wakeTones.left)
             right.glide(to: targets.tones.right, wakeFrequency: wakeTones.right)
+            // At 0% there's nothing to fade out, so the new sound starts by itself.
+            if noiseLevel.value == 0 { noiseMix.jump(to: targets.noiseType) }
             noiseLevel.glide(to: targets.noiseLevel)
         }
 
@@ -106,14 +130,39 @@ nonisolated struct BinauralGenerator {
 
             // An S-curve, so fades start and finish gently.
             let gain = fade * fade * (3 - 2 * fade) * sessionGain.value
-            let noise = noiseLevel.next() * Self.noiseLevel
-            leftOutput[frame] = Float(gain * left.next(noiseLevel: noise, wakeAmount: wakeGlide.value))
-            rightOutput[frame] = Float(gain * right.next(noiseLevel: noise, wakeAmount: wakeGlide.value))
+            let level = noiseLevel.next()
+            if level > 0 { noiseMix.move(toward: targets.noiseType) }
+            Self.run(&swellsClock, &left.noise.oceanSwells, &right.noise.oceanSwells,
+                     isAudible: level > 0 && noiseMix.oceanSwells.gain > 0)
+            Self.run(&surfClock, &left.noise.oceanSurf, &right.noise.oceanSurf,
+                     isAudible: level > 0 && noiseMix.oceanSurf.gain > 0)
+            leftOutput[frame] = Float(gain * left.next(noiseLevel: level, noiseMix, wakeAmount: wakeGlide.value))
+            rightOutput[frame] = Float(gain * right.next(noiseLevel: level, noiseMix, wakeAmount: wakeGlide.value))
             frame += 1
         }
 
         // The timer ran out and its fade has finished.
         if timeRemaining == 0, sessionGain.value == 0 { fade = 0 }
+    }
+
+    /// Moves one ocean's waves along by a sample. They stop while it can't be
+    /// heard, and begin with a new wave when it can be again.
+    private static func run(
+        _ clock: inout WaveClock, _ left: inout OceanNoise, _ right: inout OceanNoise, isAudible: Bool
+    ) {
+        guard isAudible else {
+            clock.stop()
+            return
+        }
+        if !clock.isRunning {
+            clock.start()
+            left.start(at: clock.read(isRight: false))
+            right.start(at: clock.read(isRight: true))
+        }
+        if clock.tick() {
+            left.follow(clock.read(isRight: false))
+            right.follow(clock.read(isRight: true))
+        }
     }
 
     /// Makes the output silent at once, with no fade. This can click, so it's
@@ -128,7 +177,7 @@ private nonisolated struct Ear {
     private var frequency: LinearRamp
     /// Where the Wake ending takes this ear.
     private var wakeFrequency: LinearRamp
-    private var noise: PinkNoise
+    var noise: NoiseSources
     /// Position within the current cycle, from 0 to 1. Advancing it a little per
     /// sample keeps the wave unbroken when the frequency changes. Working it out
     /// from elapsed time instead would jump to a different point in the wave.
@@ -142,7 +191,7 @@ private nonisolated struct Ear {
             sampleRate: sampleRate
         )
         wakeFrequency = self.frequency
-        noise = PinkNoise(seed: noiseSeed)
+        noise = NoiseSources(seed: noiseSeed, sampleRate: sampleRate)
         sampleDuration = 1 / sampleRate
     }
 
@@ -156,7 +205,7 @@ private nonisolated struct Ear {
         wakeFrequency.glide(to: newWakeFrequency)
     }
 
-    mutating func next(noiseLevel: Double, wakeAmount: Double) -> Double {
+    mutating func next(noiseLevel: Double, _ mix: NoiseMix, wakeAmount: Double) -> Double {
         let tone = sin(2 * .pi * phase) * BinauralGenerator.toneLevel
         let chosen = frequency.next()
         let current = chosen + (wakeFrequency.next() - chosen) * wakeAmount
@@ -165,14 +214,43 @@ private nonisolated struct Ear {
 
         guard noiseLevel > 0 else { return tone }
         let cap = BinauralGenerator.noiseCap
-        return tone + max(-cap, min(cap, noise.next() * noiseLevel))
+        return tone + max(-cap, min(cap, noise.next(mix) * noiseLevel))
+    }
+}
+
+/// One ear's own copy of every sound.
+private nonisolated struct NoiseSources {
+    private var white: WhiteNoise
+    private var pink: PinkNoise
+    private var brown: BrownNoise
+    var oceanSwells: OceanNoise
+    var oceanSurf: OceanNoise
+
+    init(seed: UInt64, sampleRate: Double) {
+        pink = PinkNoise(seed: seed)
+        var seeds = SeedSequence(seed)
+        white = WhiteNoise(seed: seeds.next())
+        brown = BrownNoise(seed: seeds.next(), sampleRate: sampleRate)
+        oceanSwells = OceanNoise(.swells, seeds: &seeds, sampleRate: sampleRate)
+        oceanSurf = OceanNoise(.surf, seeds: &seeds, sampleRate: sampleRate)
+    }
+
+    /// The sounds in the mix at their 100% levels. The rest aren't generated.
+    mutating func next(_ mix: NoiseMix) -> Double {
+        var sum = 0.0
+        if mix.white.gain > 0 { sum += white.next() * NoiseType.white.level * mix.white.gain }
+        if mix.pink.gain > 0 { sum += pink.next() * NoiseType.pink.level * mix.pink.gain }
+        if mix.brown.gain > 0 { sum += brown.next() * NoiseType.brown.level * mix.brown.gain }
+        if mix.oceanSwells.gain > 0 { sum += oceanSwells.next() * NoiseType.oceanSwells.level * mix.oceanSwells.gain }
+        if mix.oceanSurf.gain > 0 { sum += oceanSurf.next() * NoiseType.oceanSurf.level * mix.oceanSurf.gain }
+        return sum
     }
 }
 
 /// Moves a value to its target in a straight line over a fixed time, so that
 /// changes don't click.
 private nonisolated struct LinearRamp {
-    private var value: Double
+    private(set) var value: Double
     private var target: Double
     private var step = 0.0
     private var remaining = 0
