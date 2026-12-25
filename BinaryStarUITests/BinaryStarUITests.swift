@@ -70,6 +70,18 @@ private enum Noise: Int, CaseIterable {
 struct BinaryStarUITests {
     let app = XCUIApplication()
 
+    /// Runs before every test, and lets XCTest finish with the one before it.
+    ///
+    /// For 0.2 seconds after each test, XCTest watches for a crash.
+    /// It keeps the main thread's run loop going, so the next test starts inside
+    /// that wait. Launching there closes the last test's app, which looks like a
+    /// crash, and XCTest then waits 20 seconds for a crash report. The tests go on
+    /// inside that wait too, and when it gives up, so does everything they're
+    /// doing: lookups find nothing, and taps are never sent.
+    init() async throws {
+        try await Task.sleep(for: .seconds(1))
+    }
+
     /// Launch arguments override saved settings, so every test starts the same.
     private func launch(
         timerMinutes: Int = 0, wake: Bool = false, noise: Noise = .pink, noiseLevel: Double = 0.2,
@@ -84,8 +96,7 @@ struct BinaryStarUITests {
         try #require(await eventually(within: 10) { app.buttons["playButton"].exists })
     }
 
-    /// Waits for something to become true. The built-in `waitForExistence`
-    /// gives up at once, without waiting, after a test relaunches the app.
+    /// Waits for something to become true. Unlike the built-in waits, it takes any condition.
     private func eventually(within seconds: Double = 5, _ condition: () -> Bool) async throws -> Bool {
         let deadline = ContinuousClock.now + .seconds(seconds)
         while ContinuousClock.now < deadline {
@@ -192,8 +203,7 @@ struct BinaryStarUITests {
         let ending = app.buttons["Timer ending"]
         #expect(app.buttons["playButton"].isHittable, "Play stays in reach")
         #expect(!ending.isHittable)
-        // Waits after each swipe. The built-in waits sometimes give up at once,
-        // which would use up every swipe before the screen had moved.
+        // Waits after each swipe, so the next one doesn't come before the screen has moved.
         var isReachable = false
         for _ in 0..<6 where !isReachable {
             app.swipeUp()
@@ -614,7 +624,7 @@ struct BinaryStarUITests {
     func favoritesPassTheAccessibilityAudit(example: Int?) async throws {
         try await launch(favorites: example.map { [SavedFavorite.examples[$0]] } ?? [])
         try await openFavorites()
-        let problems = try await auditIssues().filter { !isFalseAlarm($0) }.map { issue in
+        let problems = try auditIssues().filter { !isFalseAlarm($0) }.map { issue in
             "\(issue.detailedDescription) [\(issue.element.map { "\($0) \($0.frame)" } ?? "no element")]"
         }
         #expect(problems.isEmpty, "\(problems.joined(separator: "\n"))")
@@ -669,23 +679,13 @@ struct BinaryStarUITests {
         let isClippedWithoutElement: Bool
     }
 
-    /// Runs the audit. Like the built-in waits, it sometimes gives up at once
-    /// with an error, without auditing anything, so that gets two more tries.
-    private func auditIssues() async throws -> [XCUIAccessibilityAuditIssue] {
-        var triesLeft = 2
-        while true {
-            var issues: [XCUIAccessibilityAuditIssue] = []
-            do {
-                try app.performAccessibilityAudit { issue in
-                    issues.append(issue)
-                    return true
-                }
-                return issues
-            } catch let error as NSError where error.domain == "com.apple.dt.XCTest.XCTFuture" && triesLeft > 0 {
-                triesLeft -= 1
-                try await Task.sleep(for: .milliseconds(500))
-            }
+    private func auditIssues() throws -> [XCUIAccessibilityAuditIssue] {
+        var issues: [XCUIAccessibilityAuditIssue] = []
+        try app.performAccessibilityAudit { issue in
+            issues.append(issue)
+            return true
         }
+        return issues
     }
 
     /// Everything the audit finds, except in elements that the Play button
@@ -694,7 +694,7 @@ struct BinaryStarUITests {
         let playButton = app.buttons["playButton"].frame
         var problems: [AuditProblem] = []
         var covered: [(element: XCUIElement, problem: AuditProblem)] = []
-        for issue in try await auditIssues() {
+        for issue in try auditIssues() {
             let element = issue.element.map { "\($0) \($0.frame)" } ?? "no element"
             let problem = AuditProblem(
                 description: "\(issue.detailedDescription) [\(element)]",
