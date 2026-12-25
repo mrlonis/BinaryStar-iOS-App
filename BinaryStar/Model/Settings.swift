@@ -17,6 +17,7 @@ nonisolated struct Settings: Equatable, Sendable {
     var noiseLevel = 0.2 {
         didSet { noiseLevel = min(max(noiseLevel, 0), 1) }
     }
+    var noiseType = NoiseType.pink
     /// 0 when the timer is off.
     var timerMinutes = 0 {
         didSet { if !Self.timerOptions.contains(timerMinutes) { timerMinutes = 0 } }
@@ -42,6 +43,7 @@ nonisolated extension Settings {
         static let leftFrequency = "leftFrequency"
         static let rightFrequency = "rightFrequency"
         static let noiseLevel = "noiseLevel"
+        static let noiseType = "noiseType"
         static let timerMinutes = "timerMinutes"
         static let ending = "timerEnding"
     }
@@ -54,6 +56,7 @@ nonisolated extension Settings {
         update(&leftFrequency, from: Key.leftFrequency)
         update(&rightFrequency, from: Key.rightFrequency)
         update(&noiseLevel, from: Key.noiseLevel)
+        noiseType = NoiseType(rawValue: UInt8(clamping: defaults.integer(forKey: Key.noiseType))) ?? .pink
         timerMinutes = defaults.integer(forKey: Key.timerMinutes)
         ending = SessionEnding(rawValue: UInt8(clamping: defaults.integer(forKey: Key.ending))) ?? .sleep
     }
@@ -62,6 +65,7 @@ nonisolated extension Settings {
         defaults.set(leftFrequency, forKey: Key.leftFrequency)
         defaults.set(rightFrequency, forKey: Key.rightFrequency)
         defaults.set(noiseLevel, forKey: Key.noiseLevel)
+        defaults.set(Int(noiseType.rawValue), forKey: Key.noiseType)
         defaults.set(timerMinutes, forKey: Key.timerMinutes)
         defaults.set(Int(ending.rawValue), forKey: Key.ending)
     }

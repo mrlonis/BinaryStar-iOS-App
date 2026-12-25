@@ -33,6 +33,7 @@ nonisolated final class ToneControls: Sendable {
     private let leftFrequency: Atomic<Double>
     private let rightFrequency: Atomic<Double>
     private let noiseLevel: Atomic<Double>
+    private let noiseType: Atomic<NoiseType>
     private let ending: Atomic<SessionEnding>
     /// The time a restarted timer counts down from. Infinite when it's off.
     private let sessionLength: Atomic<Double>
@@ -49,6 +50,7 @@ nonisolated final class ToneControls: Sendable {
         leftFrequency = Atomic(settings.leftFrequency)
         rightFrequency = Atomic(settings.rightFrequency)
         noiseLevel = Atomic(settings.noiseLevel)
+        noiseType = Atomic(settings.noiseType)
         ending = Atomic(settings.ending)
         sessionLength = Atomic(settings.sessionLength)
         reportedTimeRemaining = Atomic(settings.sessionLength)
@@ -57,7 +59,11 @@ nonisolated final class ToneControls: Sendable {
     func apply(_ settings: Settings) {
         leftFrequency.store(settings.leftFrequency, ordering: .relaxed)
         rightFrequency.store(settings.rightFrequency, ordering: .relaxed)
-        noiseLevel.store(settings.noiseLevel, ordering: .relaxed)
+        // The type goes first, and `targets` reads it last. So the audio thread
+        // never sees a new level without its type, which would briefly be the
+        // wrong sound when a favorite raises the level from 0%.
+        noiseType.store(settings.noiseType, ordering: .relaxed)
+        noiseLevel.store(settings.noiseLevel, ordering: .releasing)
         ending.store(settings.ending, ordering: .relaxed)
     }
 
@@ -122,12 +128,14 @@ nonisolated final class ToneControls: Sendable {
     // MARK: - Audio thread
 
     func targets(for command: Command) -> ToneTargets {
-        ToneTargets(
+        let noiseLevel = noiseLevel.load(ordering: .acquiring)
+        return ToneTargets(
             tones: TonePair(
                 left: leftFrequency.load(ordering: .relaxed),
                 right: rightFrequency.load(ordering: .relaxed)
             ),
-            noiseLevel: noiseLevel.load(ordering: .relaxed),
+            noiseLevel: noiseLevel,
+            noiseType: noiseType.load(ordering: .relaxed),
             ending: ending.load(ordering: .relaxed),
             isPlaying: command.action == .play
         )
