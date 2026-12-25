@@ -123,7 +123,7 @@ struct PlayerTests {
 
     // MARK: - Using a favorite
 
-    private let other = Sound(left: 100, right: 104, noiseLevel: 0)
+    private let other = Sound(left: 100, right: 104, noiseLevel: 0, noiseType: .pink)
 
     /// Uses a favorite, and checks that the countdown isn't restarted.
     private func use(_ sound: Sound) {
@@ -133,6 +133,8 @@ struct PlayerTests {
         let targets = player.controls.targets(for: player.controls.command)
         #expect(targets.tones == TonePair(left: sound.left, right: sound.right))
         #expect(targets.noiseLevel == sound.noiseLevel)
+        // At 0%, the chosen type stays as it was.
+        #expect(targets.noiseType == (sound.noiseLevel > 0 ? sound.noiseType : player.settings.noiseType))
     }
 
     @Test func aFavoriteChangesOnlyTheSoundAndStaysPaused() async throws {
@@ -170,11 +172,52 @@ struct PlayerTests {
         let paused = player.controls.timeRemaining
         let seconds = player.secondsRemaining
         #expect(paused < 600)
-        use(Sound(left: 400, right: 410, noiseLevel: 0.6))
+        use(Sound(left: 400, right: 410, noiseLevel: 0.6, noiseType: .pink))
         try await Task.sleep(for: .milliseconds(500))
         #expect(player.controls.timeRemaining == paused)
         #expect(player.secondsRemaining == seconds)
         #expect(!player.isPlaying && player.isTimerRunning)
+    }
+
+    @Test func aFavoriteWithAnotherNoiseTypeChangesOnlyTheSound() async throws {
+        player.settings.timerMinutes = 10
+        let surf = Sound(left: 200, right: 206, noiseLevel: 0.2, noiseType: .oceanSurf)
+        use(surf)
+        #expect(player.settings.noiseType == .oceanSurf && player.settings.sound == surf)
+        #expect(player.secondsRemaining == 600 && !player.isTimerRunning)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(!player.isPlaying, "It doesn't start playing")
+
+        try await expectAudio(timer: 600) { player.play() }
+        #expect(try await eventually { player.secondsRemaining == 599 })
+        let before = player.controls.timeRemaining
+        use(Sound(left: 200, right: 206, noiseLevel: 0.2, noiseType: .brown))
+        #expect(player.settings.noiseType == .brown)
+        #expect(player.isPlaying && player.controls.timeRemaining <= before)
+        #expect(try await eventually { player.controls.timeRemaining < before }, "The sound carries on")
+        #expect(player.isPlaying && player.errorMessage == nil)
+
+        use(other)
+        #expect(player.settings.noiseType == .brown, "A favorite at 0% leaves the type alone")
+        player.pause()
+    }
+
+    @Test func choosingANoiseTypeChangesNothingElse() async throws {
+        player.settings.timerMinutes = 10
+        try await expectAudio(timer: 600) { player.play() }
+        #expect(try await eventually { player.secondsRemaining == 599 })
+        let timerNumber = player.controls.timer.number
+        let command = player.controls.command
+        for type in NoiseType.allCases {
+            var expected = player.settings
+            expected.noiseType = type
+            player.settings.noiseType = type
+            #expect(player.settings == expected)
+            #expect(player.controls.targets(for: command).noiseType == type)
+        }
+        #expect(player.controls.timer.number == timerNumber && player.controls.command == command)
+        #expect(player.isPlaying)
+        player.pause()
     }
 
     @Test func aFavoriteStillMatchesWhileWakeMovesTheBeat() async throws {

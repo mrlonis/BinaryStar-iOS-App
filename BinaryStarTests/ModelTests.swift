@@ -27,6 +27,19 @@ struct BeatTests {
     }
 }
 
+struct NoiseTypeTests {
+    /// These numbers are in people's saved settings and favorites.
+    @Test func storedNumbersNeverChange() {
+        #expect(NoiseType.allCases.map(\.rawValue) == [1, 0, 2, 3, 4])
+    }
+
+    @Test func namesAreInMenuOrder() {
+        #expect(NoiseType.allCases.map(\.name)
+            == ["White noise", "Pink noise", "Brown noise", "Ocean swells", "Ocean surf"])
+        #expect(NoiseType.allCases.map(\.shortName) == ["White", "Pink", "Brown", "Ocean swells", "Ocean surf"])
+    }
+}
+
 struct FrequencyTests {
     @Test func sliderCoversTheRangeInWholeHertz() {
         #expect(Frequency.value(atSliderPosition: 0) == 40)
@@ -80,6 +93,7 @@ struct SettingsTests {
         #expect(settings.leftFrequency == 200)
         #expect(settings.rightFrequency == 206)
         #expect(settings.noiseLevel == 0.2)
+        #expect(settings.noiseType == .pink)
         #expect(settings.timerMinutes == 0)
         #expect(settings.ending == .sleep)
     }
@@ -89,11 +103,28 @@ struct SettingsTests {
         player.settings.leftFrequency = 150.5
         player.settings.rightFrequency = 140
         player.settings.noiseLevel = 0
+        player.settings.noiseType = .oceanSurf
         player.settings.timerMinutes = 45
         player.settings.ending = .wake
 
         #expect(Player(defaults: defaults).settings == player.settings)
         #expect(Player(defaults: defaults).beat.frequency == 10.5)
+    }
+
+    @Test(arguments: NoiseType.allCases)
+    func everyNoiseTypeSurvivesARelaunch(type: NoiseType) {
+        var settings = Settings()
+        settings.noiseType = type
+        settings.save(to: defaults)
+        #expect(Settings(from: defaults) == settings)
+    }
+
+    @Test(arguments: [5, 99, 255, 256, 260, -1, Int.max, Int.min, "surf", true, Data()] as [any Sendable])
+    func unknownNoiseTypesArePink(stored: any Sendable) {
+        Settings().save(to: defaults)
+        defaults.set(stored, forKey: "noiseType")
+        // `true` counts as 1, like everywhere else in the system's storage.
+        #expect(Settings(from: defaults).noiseType == (stored is Bool ? .white : .pink))
     }
 
     @Test func outOfRangeValuesAreCorrected() {

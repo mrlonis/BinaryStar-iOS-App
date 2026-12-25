@@ -14,9 +14,9 @@ struct Recorder {
     var generator: BinauralGenerator
     private var blockIndex = 0
 
-    init(sampleRate: Double) {
+    init(sampleRate: Double, waveSeed: UInt64 = 1) {
         self.sampleRate = sampleRate
-        generator = BinauralGenerator(sampleRate: sampleRate)
+        generator = BinauralGenerator(sampleRate: sampleRate, waveSeed: waveSeed)
     }
 
     mutating func record(_ targets: ToneTargets, seconds: Double) {
@@ -118,4 +118,48 @@ func largestBend(_ signal: [Float]) -> Double {
         largest = max(largest, abs(bend))
     }
     return largest
+}
+
+/// Two identical generators, one of them without noise, so that subtracting one
+/// from the other leaves only the noise.
+struct NoiseRecorder {
+    private(set) var mixed: Recorder
+    private var toneOnly: Recorder
+
+    init(sampleRate: Double, waveSeed: UInt64 = 1) {
+        mixed = Recorder(sampleRate: sampleRate, waveSeed: waveSeed)
+        toneOnly = Recorder(sampleRate: sampleRate, waveSeed: waveSeed)
+    }
+
+    var timeRemaining: Double {
+        get { mixed.generator.timeRemaining }
+        set {
+            mixed.generator.timeRemaining = newValue
+            toneOnly.generator.timeRemaining = newValue
+        }
+    }
+
+    /// Renders and returns this much noise, forgetting what came before.
+    mutating func record(_ targets: ToneTargets, seconds: Double) -> (left: [Float], right: [Float]) {
+        mixed.discard()
+        toneOnly.discard()
+        mixed.record(targets, seconds: seconds)
+        var quiet = targets
+        quiet.noiseLevel = 0
+        toneOnly.record(quiet, seconds: seconds)
+        return (difference(mixed.left, toneOnly.left), difference(mixed.right, toneOnly.right))
+    }
+}
+
+func difference(_ signal: [Float], _ other: [Float]) -> [Float] {
+    var result = signal
+    for index in result.indices { result[index] -= other[index] }
+    return result
+}
+
+/// How closely two signals are related, from 0 for not at all to 1 for the same.
+func correlation(_ signal: [Float], _ other: [Float]) -> Double {
+    var overlap = 0.0
+    for index in signal.indices { overlap += Double(signal[index]) * Double(other[index]) }
+    return abs(overlap / Double(signal.count)) / (rms(signal) * rms(other))
 }

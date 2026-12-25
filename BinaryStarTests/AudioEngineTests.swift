@@ -104,6 +104,36 @@ struct AudioEngineTests {
         let (left, right) = try offline.render(seconds: 0.1)
         #expect(peak(left) == 0 && peak(right) == 0)
     }
+
+    /// From settings to samples: a favorite with another sound and level glides
+    /// both for a second. White and pink are the same in every engine, but
+    /// oceans aren't.
+    @Test func aFavoriteGlidesItsLevelWhileTheSoundSwitches() throws {
+        func record(from first: Sound, to second: Sound) throws -> [Float] {
+            var settings = Settings()
+            settings.sound = first
+            let controls = ToneControls(settings)
+            let offline = try OfflineEngine(controls: controls, sampleRate: 48_000)
+            controls.send(.play)
+            _ = try offline.render(seconds: 1.6)
+            settings.sound = second
+            controls.apply(settings)
+            return try offline.render(seconds: 1.2).left
+        }
+        func sound(_ type: NoiseType, _ level: Double) -> Sound {
+            Sound(left: 200, right: 206, noiseLevel: level, noiseType: type)
+        }
+        let tone = try record(from: sound(.pink, 0), to: sound(.pink, 0))
+        let steady = try difference(record(from: sound(.pink, 1), to: sound(.white, 1)), tone)
+        let favorite = try difference(record(from: sound(.pink, 0.2), to: sound(.white, 1)), tone)
+        var largestError = 0.0
+        for index in favorite.indices {
+            let level = 0.2 + 0.8 * min(1, Double(index + 1) / 48_000)
+            largestError = max(largestError, abs(Double(favorite[index]) - Double(steady[index]) * level))
+        }
+        #expect(rms(favorite) > 0.02)
+        #expect(largestError < 0.000_001)
+    }
 }
 
 struct TimerAcrossEnginesTests {

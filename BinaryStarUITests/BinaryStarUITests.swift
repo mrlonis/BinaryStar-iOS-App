@@ -15,6 +15,8 @@ private struct SavedFavorite {
     let left: Double
     let right: Double
     let noise: Double
+    /// Nil is how favorites were stored before there was a choice, which means pink.
+    var noiseType: Int?
 
     /// What VoiceOver says for its row in the list.
     let label: String
@@ -31,20 +33,34 @@ private struct SavedFavorite {
         ),
         SavedFavorite(
             name: "Reading", left: 100, right: 104, noise: 0,
-            label: "Reading, left 100 hertz, right 104 hertz, pink noise 0 percent, 4 hertz beat"
+            label: "Reading, left 100 hertz, right 104 hertz, noise 0 percent, 4 hertz beat"
         ),
     ]
 
     /// Stored data has to be written as hex in a launch argument, such as "<5b5d>".
     static func launchArgument(for favorites: [SavedFavorite]) throws -> String {
         let entries = favorites.map { favorite -> [String: Any] in
-            [
-                "id": UUID().uuidString, "name": favorite.name,
-                "sound": ["left": favorite.left, "right": favorite.right, "noiseLevel": favorite.noise],
-            ]
+            var sound: [String: Any] = ["left": favorite.left, "right": favorite.right, "noiseLevel": favorite.noise]
+            sound["noiseType"] = favorite.noiseType
+            return ["id": UUID().uuidString, "name": favorite.name, "sound": sound]
         }
         let data = try JSONSerialization.data(withJSONObject: entries)
         return "<\(data.map { String(format: "%02x", $0) }.joined())>"
+    }
+}
+
+/// The sounds behind the tones, with their stored numbers, in menu order.
+private enum Noise: Int, CaseIterable {
+    case white = 1, pink = 0, brown = 2, swells = 3, surf = 4
+
+    var name: String {
+        switch self {
+        case .white: "White noise"
+        case .pink: "Pink noise"
+        case .brown: "Brown noise"
+        case .swells: "Ocean swells"
+        case .surf: "Ocean surf"
+        }
     }
 }
 
@@ -56,10 +72,11 @@ struct BinaryStarUITests {
 
     /// Launch arguments override saved settings, so every test starts the same.
     private func launch(
-        timerMinutes: Int = 0, wake: Bool = false, favorites: [SavedFavorite] = [], _ extraArguments: [String] = []
+        timerMinutes: Int = 0, wake: Bool = false, noise: Noise = .pink, noiseLevel: Double = 0.2,
+        favorites: [SavedFavorite] = [], _ extraArguments: [String] = []
     ) async throws {
         app.launchArguments = [
-            "-leftFrequency", "200", "-rightFrequency", "206", "-noiseLevel", "0.2",
+            "-leftFrequency", "200", "-rightFrequency", "206", "-noiseLevel", "\(noiseLevel)", "-noiseType", "\(noise.rawValue)",
             "-timerMinutes", "\(timerMinutes)", "-timerEnding", wake ? "1" : "0",
             "-favorites", try SavedFavorite.launchArgument(for: favorites),
         ] + extraArguments
@@ -185,9 +202,9 @@ struct BinaryStarUITests {
         #expect(isReachable)
     }
 
-    @Test(arguments: [false, true])
-    func passesTheAccessibilityAudit(paused: Bool) async throws {
-        var problems = try await timerProblems(minutes: 10, paused: paused)
+    @Test(arguments: [false, true], [Noise.pink, .swells])
+    private func passesTheAccessibilityAudit(paused: Bool, noise: Noise) async throws {
+        var problems = try await timerProblems(minutes: 10, paused: paused, noise: noise)
 
         // On the iPhone 13 mini, the audit finds text that has no element. It
         // seems to read "Timer" and "10 min" as one line: hiding either one
@@ -199,7 +216,7 @@ struct BinaryStarUITests {
                 #expect(misread == nil)
             }
             // Only the timer row's text changes, so this catches anything else.
-            problems += try await timerProblems(minutes: 45, paused: paused)
+            problems += try await timerProblems(minutes: 45, paused: paused, noise: noise)
         }
         #expect(problems.isEmpty, "\(problems.map(\.description).joined(separator: "\n"))")
     }
@@ -240,6 +257,162 @@ struct BinaryStarUITests {
         #expect(text.label == "Timer")
         #expect(menu.label == menuLabel)
         #expect(menu.isEnabled && menu.isHittable)
+    }
+
+    // MARK: - Noise
+
+    private var noiseMenu: XCUIElement { app.buttons["Noise type"] }
+    private var noiseSlider: XCUIElement { app.sliders["Noise slider"] }
+
+    /// Only the open menu has buttons with these labels.
+    private func choice(_ noise: Noise) -> XCUIElement { app.buttons[noise.name] }
+
+    /// Opens the menu, by tapping its middle or in some other way, and waits for it to stop moving.
+    private func openNoiseMenu(byTapping tap: (() -> Void)? = nil) async throws {
+        try #require(await eventually { noiseMenu.isHittable })
+        if let tap { tap() } else { noiseMenu.tap() }
+        // The first choice, because the menu scrolls at the largest text sizes.
+        try #require(await eventually { choice(.white).exists && choice(.white).isHittable })
+        try await waitUntilStill(choice(.white))
+    }
+
+    private func choose(_ noise: Noise, opening: Bool = true) async throws {
+        if opening { try await openNoiseMenu() }
+        choice(noise).tap()
+        try #require(await eventually { !choice(noise).exists && noiseMenu.isHittable })
+        // A tap that comes while the menu is still closing does nothing.
+        try await Task.sleep(for: .milliseconds(500))
+    }
+
+    @Test func choosingEachNoiseTypeChangesOnlyTheSound() async throws {
+        try await launch(favorites: [SavedFavorite.examples[0]])
+        try await openNoiseMenu()
+        let choices = Noise.allCases.map(choice)
+        #expect(choices.allSatisfy { $0.isHittable })
+        #expect(choices.map(\.frame.minY) == choices.map(\.frame.minY).sorted(), "They're in order")
+        #expect(choices.map(\.isSelected) == Noise.allCases.map { $0 == .pink }, "Only the current one has a checkmark")
+        try await choose(.pink, opening: false)
+
+        // The slider's distance from the one above is what it was when this row
+        // was plain text: 49 points for the row, plus the space between rows.
+        // Only the iPhone SE uses the smaller space with the timer off.
+        let distance = 49.0 + (app.frame.height <= 667 ? 8 : 12)
+        let timer = app.buttons["Timer length"].frame
+        let playButton = app.buttons["playButton"]
+        var playLabel = "Play"
+        // Two while paused, and then the rest while playing.
+        for noise in [Noise.brown, .surf, .white, .swells, .pink] {
+            if noise == .white {
+                playButton.tap()
+                playLabel = "Pause"
+                #expect(try await eventually { playButton.label == playLabel })
+            }
+            try await choose(noise)
+            #expect(try await eventually { noiseMenu.value as? String == noise.name && noiseSlider.label == noise.name })
+            #expect(noiseMenu.label == "Noise type")
+            #expect(try await eventually { noiseSlider.value as? String == "20%" }, "The slider doesn't move")
+            let starValue = noise == .pink ? "Current settings saved as Evening sit" : "Current settings not saved"
+            #expect(try await eventually { star.value as? String == starValue })
+            #expect(try await eventually { playButton.label == playLabel })
+            #expect(try await eventually {
+                abs(noiseSlider.frame.maxY - app.sliders["Right ear slider"].frame.maxY - distance) < 0.6
+            }, "The row is as tall as it always was")
+            #expect(try await eventually { app.buttons["Timer length"].frame == timer }, "Nothing below it moves")
+        }
+        #expect(!app.staticTexts["20%"].exists, "VoiceOver gets the percentage from the slider alone")
+        playButton.tap()
+        #expect(try await eventually { playButton.label == "Play" })
+    }
+
+    @Test func anOceanFavoriteComesBack() async throws {
+        try await launch(noise: .surf)
+        try await openFavorites()
+        saveRow.tap()
+        try #require(await eventually { app.alerts["Save favorite"].exists })
+        #expect(app.alerts.staticTexts["Left 200 · Right 206 · Ocean surf 20%"].exists)
+        try await saveName("Shore")
+        app.buttons["Close"].tap()
+        #expect(try await eventually { star.isHittable && star.value as? String == "Current settings saved as Shore" })
+
+        try await choose(.pink)
+        #expect(try await eventually { star.value as? String == "Current settings not saved" })
+        try await openFavorites()
+        app.buttons["Shore, left 200 hertz, right 206 hertz, ocean surf 20 percent, 6 hertz beat"].tap()
+        #expect(try await eventually { star.isHittable && star.value as? String == "Current settings saved as Shore" })
+        #expect(noiseMenu.value as? String == "Ocean surf")
+        #expect(noiseSlider.label == "Ocean surf" && noiseSlider.value as? String == "20%")
+    }
+
+    /// The menu sits between two sliders that people drag, so it can't have the
+    /// usual 44 points of height. Every part of what it does have must work.
+    @Test(arguments: [false, true])
+    func noiseMenuIsEasyToTapBetweenTheSliders(timerOn: Bool) async throws {
+        try await launch(timerMinutes: timerOn ? 10 : 0, wake: timerOn, noiseLevel: 0)
+        let menu = noiseMenu.frame
+        let above = app.sliders["Right ear slider"].frame
+        let below = noiseSlider.frame
+        #expect(menu.width >= 44 && menu.height >= 27.9)
+        // In the compact layout, it takes 1 point of each slider's edge. The
+        // round part that people hold begins at least 2 points in.
+        let isCompact = below.minY - above.maxY < 28
+        let overlap = isCompact ? 1.1 : 0.1
+        #expect(menu.minY >= above.maxY - overlap)
+        #expect(menu.maxY <= below.minY + overlap)
+
+        // Taps at its very top and bottom open it.
+        for y in [menu.minY + 0.5, menu.maxY - 0.5] {
+            try await openNoiseMenu {
+                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: menu.midX, dy: y)).tap()
+            }
+            try await choose(.pink, opening: false)
+        }
+    }
+
+    /// At their far left, both sliders are right beside the menu.
+    @Test func slidersStillDragFromBesideTheNoiseMenu() async throws {
+        try await launch(noiseLevel: 0)
+        let right = app.sliders["Right ear slider"]
+        right.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: right.coordinate(withNormalizedOffset: CGVector(dx: -0.05, dy: 0.5)))
+        try #require(await eventually { right.value as? String == "40 hertz" })
+
+        // Held by the edge that's closest to the menu.
+        for (slider, start, edge) in [(noiseSlider, "0%", 0.15), (right, "40 hertz", 0.85)] {
+            #expect(slider.value as? String == start)
+            slider.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: edge))
+                .press(forDuration: 0.1, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: edge)))
+            #expect(try await eventually { slider.value as? String != start }, "\(slider) moved")
+            #expect(!choice(.surf).exists, "The menu stayed closed")
+        }
+        #expect(try await eventually { noiseMenu.value as? String == "Pink noise" })
+    }
+
+    @Test func largestTextSizeKeepsTheNoiseNameWhole() async throws {
+        try await launch(noise: .swells, noiseLevel: 1, [
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ])
+        #expect(try await swipeUpUntil { noiseMenu.exists && noiseMenu.isHittable && noiseSlider.isHittable })
+        #expect(noiseMenu.value as? String == "Ocean swells" && noiseSlider.value as? String == "100%")
+        #expect(noiseMenu.frame.minX >= 0 && noiseMenu.frame.maxX <= app.frame.maxX)
+        // One line for each word at most, or else a word is broken.
+        #expect(noiseMenu.frame.height < 2.2 * app.staticTexts["Timer"].frame.height)
+
+        // The open menu is taller than the screen, so the last choice needs a scroll.
+        try await openNoiseMenu()
+        choice(.pink).swipeUp()
+        try #require(await eventually { choice(.surf).exists && choice(.surf).isHittable })
+        try await waitUntilStill(choice(.surf))
+        try await choose(.surf, opening: false)
+        #expect(try await eventually { noiseMenu.value as? String == "Ocean surf" })
+    }
+
+    /// Waits after each swipe, as `largestTextSizeScrollsToEverything` does.
+    private func swipeUpUntil(_ condition: () -> Bool) async throws -> Bool {
+        for _ in 0..<8 {
+            if try await eventually(within: 1, condition) { return true }
+            app.swipeUp(velocity: .slow)
+        }
+        return try await eventually(within: 1, condition)
     }
 
     // MARK: - Favorites
@@ -291,7 +464,7 @@ struct BinaryStarUITests {
 
         saveRow.tap()
         try #require(await eventually { app.alerts["Save favorite"].exists })
-        #expect(app.alerts.staticTexts["Left 200 · Right 206 · Noise 20%"].exists)
+        #expect(app.alerts.staticTexts["Left 200 · Right 206 · Pink 20%"].exists)
         #expect(app.alerts.textFields.firstMatch.value as? String == "6 Hz beat")
         try await saveName()
 
@@ -474,8 +647,8 @@ struct BinaryStarUITests {
     }
 
     /// Everything the audit finds with the timer on, except for one false alarm.
-    private func timerProblems(minutes: Int, paused: Bool) async throws -> [AuditProblem] {
-        try await launch(timerMinutes: minutes)
+    private func timerProblems(minutes: Int, paused: Bool, noise: Noise) async throws -> [AuditProblem] {
+        try await launch(timerMinutes: minutes, noise: noise)
         guard paused else { return try await auditProblems() }
         try await pauseTimer()
         var problems = try await auditProblems()

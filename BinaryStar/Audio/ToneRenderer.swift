@@ -19,7 +19,7 @@ nonisolated final class ToneRenderer {
 
     private init(controls: ToneControls, sampleRate: Double) {
         self.controls = controls
-        generator = BinauralGenerator(sampleRate: sampleRate)
+        generator = BinauralGenerator(sampleRate: sampleRate, waveSeed: .random(in: 1 ... .max))
         // Carries on a countdown that an earlier engine began. The number comes
         // first, so that a restart between these two lines is noticed later.
         timerNumber = controls.timer.number

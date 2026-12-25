@@ -14,19 +14,26 @@ nonisolated struct Sound: Equatable, Sendable {
     let right: Double
     /// 0 to 1, in whole percents.
     let noiseLevel: Double
+    /// Always pink at 0%, where the type can't be heard and so makes no difference.
+    let noiseType: NoiseType
 
-    init(left: Double, right: Double, noiseLevel: Double) {
+    init(left: Double, right: Double, noiseLevel: Double, noiseType: NoiseType) {
         self.left = Frequency.allowed(left)
         self.right = Frequency.allowed(right)
         self.noiseLevel = (min(max(noiseLevel, 0), 1) * 100).rounded() / 100
+        self.noiseType = self.noiseLevel > 0 ? noiseType : .pink
     }
 
     // MARK: - Text
 
     var leftText: String { "Left \(Frequency.text(left))" }
     var rightText: String { "Right \(Frequency.text(right))" }
-    var noiseText: String { "Noise \(noiseLevel.formatted(.percent.precision(.fractionLength(0))))" }
-    /// Such as "Left 200 · Right 206 · Noise 20%".
+    /// Such as "Ocean surf 20%", or "Noise 0%".
+    var noiseText: String {
+        let percent = noiseLevel.formatted(.percent.precision(.fractionLength(0)))
+        return "\(noiseLevel > 0 ? noiseType.shortName : "Noise") \(percent)"
+    }
+    /// Such as "Left 200 · Right 206 · Pink 20%".
     var text: String { "\(leftText) · \(rightText) · \(noiseText)" }
     /// Such as "6 Hz".
     var beatText: String { "\(Frequency.text(beat.frequency)) Hz" }
@@ -35,7 +42,7 @@ nonisolated struct Sound: Equatable, Sendable {
     var spokenText: String {
         """
         left \(Frequency.spokenText(left)), right \(Frequency.spokenText(right)), \
-        pink noise \(Int((noiseLevel * 100).rounded())) percent
+        \(noiseLevel > 0 ? noiseType.name.lowercased() : "noise") \(Int((noiseLevel * 100).rounded())) percent
         """
     }
 
@@ -51,19 +58,23 @@ nonisolated extension Sound: Codable {
         self.init(
             left: try values.decode(Double.self, forKey: .left),
             right: try values.decode(Double.self, forKey: .right),
-            noiseLevel: try values.decode(Double.self, forKey: .noiseLevel)
+            noiseLevel: try values.decode(Double.self, forKey: .noiseLevel),
+            // Favorites from before there was a choice have no type, and were pink.
+            // An unknown type shouldn't lose the rest of the favorite either.
+            noiseType: (try? values.decode(NoiseType.self, forKey: .noiseType)) ?? .pink
         )
     }
 }
 
 nonisolated extension Settings {
-    /// Leaves the timer and its ending alone.
+    /// Leaves the timer and its ending alone, and also the noise type at 0%.
     var sound: Sound {
-        get { Sound(left: leftFrequency, right: rightFrequency, noiseLevel: noiseLevel) }
+        get { Sound(left: leftFrequency, right: rightFrequency, noiseLevel: noiseLevel, noiseType: noiseType) }
         set {
             leftFrequency = newValue.left
             rightFrequency = newValue.right
             noiseLevel = newValue.noiseLevel
+            if newValue.noiseLevel > 0 { noiseType = newValue.noiseType }
         }
     }
 }
