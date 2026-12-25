@@ -24,6 +24,7 @@ struct ContentView: View {
 
     /// Anyone who chose larger text should get it, so those sizes scroll instead.
     private var canCompact: Bool { dynamicTypeSize <= .large }
+    private var isCompact: Bool { isTight && canCompact }
 
     var body: some View {
         GeometryReader { screen in
@@ -41,7 +42,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 PlayButton(
                     isPlaying: player.isPlaying,
-                    size: isTight && canCompact ? PlayButton.compactSize : PlayButton.regularSize,
+                    size: isCompact ? PlayButton.compactSize : PlayButton.regularSize,
                     action: player.togglePlayback
                 )
                 .padding(.vertical, Self.verticalPadding)
@@ -81,7 +82,11 @@ struct ContentView: View {
             Group {
                 FrequencySelector(title: "Left ear", color: .leftEar, frequency: $player.settings.leftFrequency)
                 FrequencySelector(title: "Right ear", color: .rightEar, frequency: $player.settings.rightFrequency)
-                NoiseSlider(level: $player.settings.noiseLevel)
+                NoiseSlider(
+                    type: $player.settings.noiseType,
+                    level: $player.settings.noiseLevel,
+                    isCompact: isCompact
+                )
                 TimerControl(
                     player: player,
                     minutes: $player.settings.timerMinutes,
