@@ -32,6 +32,8 @@ nonisolated final class ToneControls: Sendable {
 
     private let leftFrequency: Atomic<Double>
     private let rightFrequency: Atomic<Double>
+    private let secondPair: Atomic<ExtraTones>
+    private let thirdPair: Atomic<ExtraTones>
     private let noise: Atomic<Noise>
     private let ending: Atomic<SessionEnding>
     /// The time a restarted timer counts down from. Infinite when it's off.
@@ -48,6 +50,8 @@ nonisolated final class ToneControls: Sendable {
     init(_ settings: Settings) {
         leftFrequency = Atomic(settings.leftFrequency)
         rightFrequency = Atomic(settings.rightFrequency)
+        secondPair = Atomic(ExtraTones(pair: settings.secondPair.playing))
+        thirdPair = Atomic(ExtraTones(pair: settings.thirdPair.playing))
         noise = Atomic(Noise(type: settings.noiseType, level: settings.noiseLevel))
         ending = Atomic(settings.ending)
         sessionLength = Atomic(settings.sessionLength)
@@ -57,6 +61,8 @@ nonisolated final class ToneControls: Sendable {
     func apply(_ settings: Settings) {
         leftFrequency.store(settings.leftFrequency, ordering: .relaxed)
         rightFrequency.store(settings.rightFrequency, ordering: .relaxed)
+        secondPair.store(ExtraTones(pair: settings.secondPair.playing), ordering: .relaxed)
+        thirdPair.store(ExtraTones(pair: settings.thirdPair.playing), ordering: .relaxed)
         noise.store(Noise(type: settings.noiseType, level: settings.noiseLevel), ordering: .relaxed)
         ending.store(settings.ending, ordering: .relaxed)
     }
@@ -128,6 +134,8 @@ nonisolated final class ToneControls: Sendable {
                 left: leftFrequency.load(ordering: .relaxed),
                 right: rightFrequency.load(ordering: .relaxed)
             ),
+            secondPair: secondPair.load(ordering: .relaxed).pair,
+            thirdPair: thirdPair.load(ordering: .relaxed).pair,
             noiseLevel: noise.level,
             noiseType: noise.type,
             ending: ending.load(ordering: .relaxed),
@@ -172,6 +180,32 @@ private nonisolated struct Noise: AtomicRepresentable {
         return Noise(
             type: NoiseType(rawValue: UInt8(truncatingIfNeeded: words.first)) ?? .pink,
             level: Double(bitPattern: UInt64(words.second))
+        )
+    }
+}
+
+/// An extra pair's two frequencies, or nil while it's off, stored as one atomic value.
+///
+/// With separate atomics, the audio thread could see a pair switched on with an
+/// old frequency. It would start there and then audibly slide to the right one.
+private nonisolated struct ExtraTones: AtomicRepresentable {
+    var pair: TonePair?
+
+    /// Off is stored as two zeros, because no tone can be 0 Hz.
+    static func encodeAtomicRepresentation(_ tones: consuming ExtraTones) -> WordPair.AtomicRepresentation {
+        WordPair.encodeAtomicRepresentation(
+            WordPair(first: UInt((tones.pair?.left ?? 0).bitPattern), second: UInt((tones.pair?.right ?? 0).bitPattern))
+        )
+    }
+
+    static func decodeAtomicRepresentation(_ storage: consuming WordPair.AtomicRepresentation) -> ExtraTones {
+        let words = WordPair.decodeAtomicRepresentation(storage)
+        guard words.first != 0, words.second != 0 else { return ExtraTones(pair: nil) }
+        return ExtraTones(
+            pair: TonePair(
+                left: Double(bitPattern: UInt64(words.first)),
+                right: Double(bitPattern: UInt64(words.second))
+            )
         )
     }
 }

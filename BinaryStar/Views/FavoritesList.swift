@@ -24,12 +24,6 @@ struct FavoritesList: View {
     private var match: Favorite? { favorites.match(for: sound) }
     private var isEditing: Bool { editMode.isEditing }
 
-    /// Before iOS 26, toolbar text uses the accent color, which is too dim
-    /// against the sheet. Later versions already draw it in white.
-    private var toolbarTint: Color? {
-        if #available(iOS 26, *) { nil } else { .primary }
-    }
-
     var body: some View {
         NavigationStack {
             List {
@@ -59,12 +53,12 @@ struct FavoritesList: View {
             .toolbar {
                 if !favorites.all.isEmpty {
                     ToolbarItem(placement: .topBarLeading) {
-                        EditButton().tint(toolbarTint)
+                        EditButton().sheetToolbarTint()
                     }
                 }
                 if !isEditing {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Close") { dismiss() }.tint(toolbarTint)
+                        Button("Close") { dismiss() }.sheetToolbarTint()
                     }
                 }
             }
@@ -187,43 +181,82 @@ private struct FavoriteRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        // Side by side at ordinary text sizes, and stacked at large ones.
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading))
-            : AnyLayout(HStackLayout(spacing: 12))
-        layout {
-            VStack(alignment: .leading) {
-                Text(favorite.name).foregroundStyle(Color.primary)
-                SoundText(sound: favorite.sound)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        if favorite.sound.extraPairs.isEmpty {
+            // Side by side at ordinary text sizes, and stacked at large ones.
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading))
+                : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                VStack(alignment: .leading) {
+                    name
+                    SoundText(sound: favorite.sound)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 12) {
-                Text(favorite.sound.beatText)
-                    .foregroundStyle(.beat)
-                    .monospacedDigit()
-                // Always takes up its space, so that the beats line up.
-                Image(systemName: "checkmark")
-                    .fontWeight(.semibold)
-                    .opacity(isMatch ? 1 : 0)
+                HStack(spacing: 12) {
+                    beat
+                    checkmark
+                }
+                .fixedSize()
             }
-            .fixedSize()
+        } else {
+            // Several beats can be too long to go beside the values.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading) {
+                        // A name can wrap, so it doesn't count toward the width.
+                        name.frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        SoundText(sound: favorite.sound).fixedSize()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    beat.fixedSize()
+                    checkmark
+                }
+                VStack(alignment: .leading) {
+                    name
+                    SoundText(sound: favorite.sound)
+                    HStack(spacing: 12) {
+                        beat.frame(maxWidth: .infinity, alignment: .leading)
+                        checkmark
+                    }
+                }
+            }
         }
+    }
+
+    private var name: some View {
+        Text(favorite.name).foregroundStyle(Color.primary)
+    }
+
+    private var beat: some View {
+        Text(favorite.sound.beatText)
+            .foregroundStyle(.beat)
+            .monospacedDigit()
+    }
+
+    /// Always takes up its space, so that the beats line up.
+    private var checkmark: some View {
+        Image(systemName: "checkmark")
+            .fontWeight(.semibold)
+            .opacity(isMatch ? 1 : 0)
     }
 }
 
 /// A sound's values, with each ear in its own color.
+///
+/// One pair shares a line with the noise. Several pairs get a line each, and so
+/// does the noise.
 private struct SoundText: View {
     let sound: Sound
 
     var body: some View {
-        Text("""
-        \(Text(sound.leftText).foregroundStyle(.leftEar)) · \
-        \(Text(sound.rightText).foregroundStyle(.rightEar)) · \
-        \(Text(sound.noiseText))
-        """)
-        .font(.subheadline)
-        .foregroundStyle(Color.secondary)
+        let separator = sound.extraPairs.isEmpty ? " · " : "\n"
+        let tones = sound.extraPairs.reduce(sound.pairs[0].coloredText) { text, pair in
+            Text("\(text)\(separator)\(pair.coloredText)")
+        }
+        Text("\(tones)\(separator)\(sound.noiseText)")
+            .font(.subheadline)
+            .foregroundStyle(Color.secondary)
     }
 }
 

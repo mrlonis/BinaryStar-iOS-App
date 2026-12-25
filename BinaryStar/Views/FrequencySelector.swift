@@ -9,22 +9,29 @@ import SwiftUI
 struct FrequencySelector: View {
     let title: String
     let color: Color
+    /// Tells VoiceOver which pair this belongs to. Nil on the main screen, which has only one.
+    var pairName: String?
     @Binding var frequency: Double
 
     @State private var isTyping = false
     @State private var typedText = ""
 
+    /// Such as "Left ear", or "Second pair, left ear".
+    private var fullTitle: String {
+        pairName.map { "\($0), \(title.lowercased())" } ?? title
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                stepButton("minus", by: -Frequency.buttonStep, label: "Lower \(title.lowercased()) by half a hertz")
+                stepButton("minus", by: -Frequency.buttonStep, label: "Lower \(fullTitle.lowercased()) by half a hertz")
                 readout
-                stepButton("plus", by: Frequency.buttonStep, label: "Raise \(title.lowercased()) by half a hertz")
+                stepButton("plus", by: Frequency.buttonStep, label: "Raise \(fullTitle.lowercased()) by half a hertz")
             }
             slider
         }
         .tint(color)
-        .alert("\(title) frequency", isPresented: $isTyping) {
+        .alert("\(fullTitle) frequency", isPresented: $isTyping) {
             TextField(Frequency.text(frequency), text: $typedText)
                 .keyboardType(.decimalPad)
             Button("Cancel", role: .cancel) {}
@@ -52,9 +59,9 @@ struct FrequencySelector: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(title), \(Frequency.spokenText(frequency))")
+        .accessibilityLabel("\(fullTitle), \(Frequency.spokenText(frequency))")
         .accessibilityHint("Lets you type an exact frequency.")
-        .accessibilityIdentifier("\(title) readout")
+        .accessibilityIdentifier("\(fullTitle) readout")
     }
 
     private var slider: some View {
@@ -64,7 +71,7 @@ struct FrequencySelector: View {
                 set: { frequency = Frequency.value(atSliderPosition: $0) }
             )
         )
-        .accessibilityLabel("\(title) frequency")
+        .accessibilityLabel("\(fullTitle) frequency")
         .accessibilityValue(Frequency.spokenText(frequency))
         // A slider normally moves by a tenth of its width, which is far too
         // coarse here, so a VoiceOver swipe moves to the next whole Hz.
@@ -75,7 +82,7 @@ struct FrequencySelector: View {
             @unknown default: break
             }
         }
-        .accessibilityIdentifier("\(title) slider")
+        .accessibilityIdentifier("\(fullTitle) slider")
     }
 
     private func stepButton(_ symbol: String, by step: Double, label: String) -> some View {
@@ -89,6 +96,6 @@ struct FrequencySelector: View {
         }
         .buttonRepeatBehavior(.enabled)
         .accessibilityLabel(label)
-        .accessibilityIdentifier("\(title) \(symbol)")
+        .accessibilityIdentifier("\(fullTitle) \(symbol)")
     }
 }

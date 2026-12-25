@@ -220,6 +220,56 @@ struct PlayerTests {
         player.pause()
     }
 
+    /// Favorites with two, one, and no extra pairs, first paused and then playing.
+    @Test func aFavoriteWithExtraPairsChangesOnlyTheSound() async throws {
+        let second = TonePair(left: 300, right: 310)
+        let third = TonePair(left: 500, right: 503)
+        func sound(_ extraPairs: TonePair...) -> Sound {
+            Sound(left: 200, right: 206, noiseLevel: 0.2, noiseType: .pink, extraPairs: extraPairs)
+        }
+        func useEach() {
+            for (sound, extra, text) in [(sound(second, third), [second, third], "6 + 10 + 3 Hz"),
+                                         (sound(third), [third, nil], "6 + 3 Hz beats"), (sound(), [nil, nil], "6 Hz beat")] {
+                let command = player.controls.command
+                use(sound)
+                let targets = player.controls.targets(for: command)
+                #expect([targets.secondPair, targets.thirdPair] == extra)
+                #expect(player.beats.text == text)
+                #expect(player.controls.command == command, "Nothing starts, stops, or restarts")
+            }
+            #expect(player.settings.secondPair.tones == third && player.settings.thirdPair.tones == third)
+        }
+        player.settings.timerMinutes = 10
+        useEach()
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(!player.isPlaying && player.secondsRemaining == 600 && !player.isTimerRunning)
+
+        try await expectAudio(timer: 600) { player.play() }
+        #expect(try await eventually { player.secondsRemaining == 599 })
+        let before = player.controls.timeRemaining
+        useEach()
+        #expect(player.isPlaying && player.controls.timeRemaining <= before)
+        #expect(try await eventually { player.controls.timeRemaining < before }, "The sound carries on")
+        player.pause()
+    }
+
+    @Test func everyBeatMeetsAtSixteenHertzUnlessItIsFaster() async throws {
+        player.settings.secondPair = ExtraPair(TonePair(left: 300, right: 290), isOn: true)
+        player.settings.timerMinutes = 10
+        player.settings.ending = .wake
+        #expect(player.beats.text == "6 + 10 Hz beats")
+        let settings = player.settings
+        try await expectAudio(timer: 9) { player.play() }
+        #expect(try await eventually(within: 2) { player.beats.text == "16 Hz beat" })
+        #expect(player.liveTones == TonePair(left: 200, right: 216))
+        #expect(player.liveExtraTones == [TonePair(left: 300, right: 284)])
+        #expect(player.settings == settings)
+
+        player.settings.thirdPair = ExtraPair(TonePair(left: 500, right: 530), isOn: true)
+        #expect(player.beats.text == "16 + 30 Hz beats")
+        player.pause()
+    }
+
     @Test func aFavoriteStillMatchesWhileWakeMovesTheBeat() async throws {
         let defaults = try #require(UserDefaults(suiteName: "PlayerTests"))
         let favorites = Favorites(defaults: defaults)

@@ -13,6 +13,8 @@ nonisolated struct Settings: Equatable, Sendable {
     var rightFrequency = 206.0 {
         didSet { rightFrequency = Frequency.allowed(rightFrequency) }
     }
+    var secondPair = ExtraPair()
+    var thirdPair = ExtraPair()
     /// 0 to 1.
     var noiseLevel = 0.2 {
         didSet { noiseLevel = min(max(noiseLevel, 0), 1) }
@@ -46,6 +48,14 @@ nonisolated extension Settings {
         static let noiseType = "noiseType"
         static let timerMinutes = "timerMinutes"
         static let ending = "timerEnding"
+        static let secondPair = PairKeys(isOn: "secondPairIsOn", left: "secondPairLeft", right: "secondPairRight")
+        static let thirdPair = PairKeys(isOn: "thirdPairIsOn", left: "thirdPairLeft", right: "thirdPairRight")
+    }
+
+    private struct PairKeys {
+        let isOn: String
+        let left: String
+        let right: String
     }
 
     init(from defaults: UserDefaults) {
@@ -55,6 +65,8 @@ nonisolated extension Settings {
         }
         update(&leftFrequency, from: Key.leftFrequency)
         update(&rightFrequency, from: Key.rightFrequency)
+        secondPair = Self.extraPair(Key.secondPair, in: defaults)
+        thirdPair = Self.extraPair(Key.thirdPair, in: defaults)
         update(&noiseLevel, from: Key.noiseLevel)
         noiseType = NoiseType(rawValue: UInt8(clamping: defaults.integer(forKey: Key.noiseType))) ?? .pink
         timerMinutes = defaults.integer(forKey: Key.timerMinutes)
@@ -64,9 +76,37 @@ nonisolated extension Settings {
     func save(to defaults: UserDefaults) {
         defaults.set(leftFrequency, forKey: Key.leftFrequency)
         defaults.set(rightFrequency, forKey: Key.rightFrequency)
+        Self.save(secondPair, as: Key.secondPair, to: defaults)
+        Self.save(thirdPair, as: Key.thirdPair, to: defaults)
         defaults.set(noiseLevel, forKey: Key.noiseLevel)
         defaults.set(Int(noiseType.rawValue), forKey: Key.noiseType)
         defaults.set(timerMinutes, forKey: Key.timerMinutes)
         defaults.set(Int(ending.rawValue), forKey: Key.ending)
+    }
+
+    /// Off and never set, unless both frequencies are there.
+    private static func extraPair(_ keys: PairKeys, in defaults: UserDefaults) -> ExtraPair {
+        guard let left = number(keys.left, in: defaults), let right = number(keys.right, in: defaults) else {
+            return ExtraPair()
+        }
+        return ExtraPair(TonePair(left: left, right: right), isOn: defaults.bool(forKey: keys.isOn))
+    }
+
+    /// Nil for a missing value, and also for one that isn't a number. UI tests
+    /// use that to begin without the frequencies that an earlier test left behind.
+    private static func number(_ key: String, in defaults: UserDefaults) -> Double? {
+        let value = switch defaults.object(forKey: key) {
+        case let number as Double: number
+        // Launch arguments are always text.
+        case let text as String: Double(text)
+        default: Double?.none
+        }
+        return value?.isFinite == true ? value : nil
+    }
+
+    private static func save(_ pair: ExtraPair, as keys: PairKeys, to defaults: UserDefaults) {
+        defaults.set(pair.isOn, forKey: keys.isOn)
+        defaults.set(pair.tones?.left, forKey: keys.left)
+        defaults.set(pair.tones?.right, forKey: keys.right)
     }
 }

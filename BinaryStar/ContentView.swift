@@ -12,8 +12,8 @@ struct ContentView: View {
     let favorites: Favorites
 
     static let margin = 24.0
-    /// How far the star is from the edge of the screen.
-    private static let starMargin = 8.0
+    /// How far the buttons beside the beat are from the edges of the screen.
+    private static let buttonMargin = 8.0
     private static let verticalPadding = 8.0
 
     @Environment(\.scenePhase) private var scenePhase
@@ -21,6 +21,7 @@ struct ContentView: View {
     /// Whether the rows need more height than the full-size Play button leaves them.
     @State private var isTight = false
     @State private var isShowingFavorites = false
+    @State private var isShowingLayers = false
 
     /// Anyone who chose larger text should get it, so those sizes scroll instead.
     private var canCompact: Bool { dynamicTypeSize <= .large }
@@ -56,6 +57,9 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .sheet(isPresented: $isShowingFavorites) {
             FavoritesList(player: player, favorites: favorites)
+        }
+        .sheet(isPresented: $isShowingLayers) {
+            LayersSheet(player: player)
         }
         // Catches anything that changed while the app was suspended.
         .onChange(of: scenePhase) { if scenePhase == .active { player.refreshHints() } }
@@ -105,21 +109,33 @@ struct ContentView: View {
         }
     }
 
-    /// The star floats beside the number, so that it adds no height. At the
-    /// largest text sizes there's no room beside it, so the star goes above.
+    /// The buttons float beside the number, so that they add no height. At the
+    /// largest text sizes there's no room beside it, so they go above.
     @ViewBuilder private var beatRow: some View {
         if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .trailing, spacing: 0) {
-                star
-                BeatReadout(beat: player.beat)
+            VStack(spacing: 0) {
+                HStack {
+                    layers
+                    Spacer()
+                    star
+                }
+                BeatReadout(beats: player.beats)
             }
         } else {
             BeatReadout(
-                beat: player.beat,
-                numberInset: Self.starMargin + FavoritesButton.minimumSize - Self.margin
+                beats: player.beats,
+                numberInset: Self.buttonMargin + FavoritesButton.minimumSize - Self.margin
             )
+            .overlay(alignment: Alignment(horizontal: .leading, vertical: .beatNumber)) { layers }
             .overlay(alignment: Alignment(horizontal: .trailing, vertical: .beatNumber)) { star }
         }
+    }
+
+    private var layers: some View {
+        LayersButton(count: player.settings.extraTones.count) {
+            isShowingLayers = true
+        }
+        .padding(.leading, Self.buttonMargin - Self.margin)
     }
 
     private var star: some View {
@@ -127,7 +143,7 @@ struct ContentView: View {
         FavoritesButton(savedName: favorites.match(for: player.settings.sound)?.name) {
             isShowingFavorites = true
         }
-        .padding(.trailing, Self.starMargin - Self.margin)
+        .padding(.trailing, Self.buttonMargin - Self.margin)
     }
 
     private func note(_ text: String, symbol: String) -> some View {

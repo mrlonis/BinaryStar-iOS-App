@@ -136,6 +136,34 @@ struct AudioEngineTests {
     }
 }
 
+struct LayeredAudioEngineTests {
+    /// From settings to samples: a favorite's three pairs all reach the right ears.
+    @Test(arguments: [44_100.0, 48_000.0], [false, true])
+    func aFavoriteWithThreePairsPlaysAllOfThem(sampleRate: Double, whilePlaying: Bool) throws {
+        var settings = Settings()
+        settings.noiseLevel = 0
+        let controls = ToneControls(settings)
+        let offline = try OfflineEngine(controls: controls, sampleRate: sampleRate)
+        if whilePlaying {
+            controls.send(.play)
+            _ = try offline.render(seconds: 2)
+        }
+        settings.sound = Sound(
+            left: 100, right: 104, noiseLevel: 0, noiseType: .pink,
+            extraPairs: [TonePair(left: 300, right: 310), TonePair(left: 500, right: 497)]
+        )
+        controls.apply(settings)
+        controls.send(.play)
+        _ = try offline.render(seconds: 2)
+        let (left, right) = try offline.render(seconds: 1)
+        for (ear, own, other) in [(left, [100.0, 300, 500], [104.0, 310, 497]), (right, [104, 310, 497], [100, 300, 500])] {
+            for tone in own { #expect(abs(amplitude(of: tone, in: ear, sampleRate: sampleRate) - 0.25 / 3) < 0.0001) }
+            for tone in other { #expect(amplitude(of: tone, in: ear, sampleRate: sampleRate) < 0.000_001) }
+            #expect(largestResidual(afterRemoving: own[0], own[1], own[2], from: ear, sampleRate: sampleRate) < 0.000_001)
+        }
+    }
+}
+
 struct TimerAcrossEnginesTests {
     /// A new output device means a new engine, often at another sample rate.
     @Test func countdownCarriesOnInANewEngine() throws {

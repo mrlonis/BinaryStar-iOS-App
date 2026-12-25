@@ -17,6 +17,8 @@ private struct SavedFavorite {
     let noise: Double
     /// Nil is how favorites were stored before there was a choice, which means pink.
     var noiseType: Int?
+    /// Left and right. Favorites without any are stored as they were before there could be any.
+    var extraPairs: [(Double, Double)] = []
 
     /// What VoiceOver says for its row in the list.
     let label: String
@@ -37,11 +39,34 @@ private struct SavedFavorite {
         ),
     ]
 
+    /// Three different beats, three equal ones, and the longest there can be.
+    static let layered = [
+        SavedFavorite(
+            name: "Three speeds", left: 200, right: 206, noise: 0.5, noiseType: 3, extraPairs: [(300, 310), (500, 503)],
+            label: "Three speeds, left 200 hertz, right 206 hertz, second pair left 300 hertz, right 310 hertz, "
+                + "third pair left 500 hertz, right 503 hertz, ocean swells 50 percent, 6 hertz, 10 hertz, and 3 hertz beats"
+        ),
+        SavedFavorite(
+            name: "One speed", left: 100, right: 104, noise: 1, noiseType: 3, extraPairs: [(300, 304), (500, 504)],
+            label: "One speed, left 100 hertz, right 104 hertz, second pair left 300 hertz, right 304 hertz, "
+                + "third pair left 500 hertz, right 504 hertz, ocean swells 100 percent, 4 hertz beat"
+        ),
+        SavedFavorite(
+            name: "Longest", left: 999.5, right: 40, noise: 1, noiseType: 3, extraPairs: [(998.5, 40), (997.5, 40)],
+            label: "Longest, left 999.5 hertz, right 40 hertz, second pair left 998.5 hertz, right 40 hertz, "
+                + "third pair left 997.5 hertz, right 40 hertz, ocean swells 100 percent, "
+                + "959.5 hertz, 958.5 hertz, and 957.5 hertz beats"
+        ),
+    ]
+
     /// Stored data has to be written as hex in a launch argument, such as "<5b5d>".
     static func launchArgument(for favorites: [SavedFavorite]) throws -> String {
         let entries = favorites.map { favorite -> [String: Any] in
             var sound: [String: Any] = ["left": favorite.left, "right": favorite.right, "noiseLevel": favorite.noise]
             sound["noiseType"] = favorite.noiseType
+            if !favorite.extraPairs.isEmpty {
+                sound["extraPairs"] = favorite.extraPairs.map { ["left": $0.0, "right": $0.1] }
+            }
             return ["id": UUID().uuidString, "name": favorite.name, "sound": sound]
         }
         let data = try JSONSerialization.data(withJSONObject: entries)
@@ -85,13 +110,21 @@ struct BinaryStarUITests {
     /// Launch arguments override saved settings, so every test starts the same.
     private func launch(
         timerMinutes: Int = 0, wake: Bool = false, noise: Noise = .pink, noiseLevel: Double = 0.2,
+        first: (Double, Double) = (200, 206), extraPairs: [(Double, Double)] = [],
         favorites: [SavedFavorite] = [], _ extraArguments: [String] = []
     ) async throws {
+        // A frequency that isn't a number counts as never set. Without it, the app
+        // would remember the ones from an earlier test.
+        let pairArguments = ["second", "third"].enumerated().flatMap { index, name in
+            let pair = index < extraPairs.count ? extraPairs[index] : nil
+            return ["-\(name)PairIsOn", pair == nil ? "NO" : "YES", "-\(name)PairLeft", pair.map { "\($0.0)" } ?? "none",
+                    "-\(name)PairRight", pair.map { "\($0.1)" } ?? "none"]
+        }
         app.launchArguments = [
-            "-leftFrequency", "200", "-rightFrequency", "206", "-noiseLevel", "\(noiseLevel)", "-noiseType", "\(noise.rawValue)",
+            "-leftFrequency", "\(first.0)", "-rightFrequency", "\(first.1)", "-noiseLevel", "\(noiseLevel)", "-noiseType", "\(noise.rawValue)",
             "-timerMinutes", "\(timerMinutes)", "-timerEnding", wake ? "1" : "0",
             "-favorites", try SavedFavorite.launchArgument(for: favorites),
-        ] + extraArguments
+        ] + pairArguments + extraArguments
         app.launch()
         try #require(await eventually(within: 10) { app.buttons["playButton"].exists })
     }
@@ -642,6 +675,308 @@ struct BinaryStarUITests {
         }
         // The element includes the star above the text, so it doesn't grow as text would.
         return label == "No favorites yet" && issue.auditType == .textClipped
+    }
+
+    // MARK: - Layers
+
+    private var layersButton: XCUIElement { app.buttons["layersButton"] }
+    private var beat: XCUIElement { app.descendants(matching: .any)["Beat"].firstMatch }
+
+    private static let largestOrdinaryTextSize = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
+    private static let largestTextSize = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+    /// Three pairs with different beats, and three with the longest beats there can be.
+    private static let differentPairs = [(300.0, 310.0), (500.0, 503.0)]
+    private static let longestPairs = [(40.0, 998.5), (40.0, 997.5)]
+
+    private func pairSwitch(_ name: String) -> XCUIElement { app.switches["\(name) pair switch"] }
+
+    private func openLayers() async throws {
+        layersButton.tap()
+        let bar = app.navigationBars["Layers"]
+        try #require(await eventually { bar.exists })
+        try await waitUntilStill(bar)
+    }
+
+    private func closeSheet() async throws {
+        app.buttons["Close"].tap()
+        try #require(await eventually { !app.buttons["Close"].exists && layersButton.isHittable })
+    }
+
+    /// Only the switch itself responds to a tap, not the rest of its row.
+    private func flip(_ name: String) async throws {
+        let control = pairSwitch(name)
+        try await waitUntilStill(control)
+        let before = control.value as? String
+        control.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -40, dy: 0)).tap()
+        try #require(await eventually { control.value as? String != before })
+        try await waitUntilStill(control)
+    }
+
+    /// XCTest can't look up names this long in the usual way.
+    private func row(_ favorite: SavedFavorite) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@", favorite.label)).firstMatch
+    }
+
+    /// Keeps a picture with the test's results, to check by eye.
+    private func keepScreenshot(_ name: String) {
+        Attachment.record(app.screenshot().pngRepresentation, named: "\(name).png")
+    }
+
+    @Test func addingASecondPair() async throws {
+        try await launch()
+        #expect(layersButton.label == "Layers" && layersButton.value as? String == "Off")
+        try await openLayers()
+        #expect(app.staticTexts["Every pair plays at the same volume. The waves on the main screen show the first pair."].exists)
+        #expect(app.descendants(matching: .any)["First pair, left 200 hertz, right 206 hertz, 6 hertz beat"].exists)
+        for name in ["Second", "Third"] {
+            #expect(pairSwitch(name).label == "\(name) pair" && pairSwitch(name).value as? String == "Off")
+        }
+        let left = app.buttons["Second pair, left ear readout"]
+        let right = app.buttons["Second pair, right ear readout"]
+        #expect(!left.exists)
+        keepScreenshot("Layers off")
+
+        try await flip("Second")
+        #expect(try await eventually { left.exists && left.label == "Second pair, left ear, 300 hertz" })
+        #expect(right.label == "Second pair, right ear, 306 hertz")
+        #expect(app.sliders["Second pair, left ear slider"].value as? String == "300 hertz")
+        #expect(pairSwitch("Second").value as? String == "On, 6 hertz beat")
+        #expect(pairSwitch("Third").value as? String == "Off")
+        #expect(!app.staticTexts["Second pair hint"].exists)
+        try await closeSheet()
+        #expect(layersButton.value as? String == "1 extra pair on")
+        #expect(beat.label == "6 hertz beat, Theta · Deep meditation", "The same beat is only shown once")
+
+        // Each button changes only its own value, though they share a list row.
+        try await openLayers()
+        app.buttons["Second pair, right ear plus"].tap()
+        #expect(try await eventually { right.label == "Second pair, right ear, 306.5 hertz" })
+        app.buttons["Second pair, left ear minus"].tap()
+        #expect(try await eventually { left.label == "Second pair, left ear, 299.5 hertz" })
+        #expect(right.label == "Second pair, right ear, 306.5 hertz" && !app.alerts.firstMatch.exists)
+        #expect(app.staticTexts["Second pair hint"].exists, "299.5 is less than 100 from 200")
+        try await type("300", into: left)
+        #expect(try await eventually { left.label == "Second pair, left ear, 300 hertz" })
+        try await type("310", into: right)
+        #expect(try await eventually { pairSwitch("Second").value as? String == "On, 10 hertz beat" })
+        #expect(try await eventually { !app.staticTexts["Second pair hint"].exists })
+        try await closeSheet()
+        #expect(beat.label == "6 hertz and 10 hertz beats, Theta and Alpha")
+        #expect(app.buttons["Left ear readout"].label == "Left ear, 200 hertz", "The first pair never changed")
+        #expect(app.buttons["playButton"].label == "Play", "Nothing starts playing")
+
+        // VoiceOver gets longer words, but the suggested name is the big text itself.
+        try await openFavorites()
+        saveRow.tap()
+        #expect(try await eventually { app.alerts.textFields.firstMatch.value as? String == "6 + 10 Hz beats" })
+        #expect(app.alerts.staticTexts["Left 200 · Right 206\nLeft 300 · Right 310\nPink 20%"].exists)
+    }
+
+    @Test func pairsKeepPlayingAndRememberTheirValues() async throws {
+        try await launch(timerMinutes: 10)
+        app.buttons["playButton"].tap()
+        #expect(try await eventually { app.buttons["playButton"].label == "Pause" })
+        try await openLayers()
+        try await flip("Third")
+        // Drags like a finger, and keeps the list still.
+        let slider = app.sliders["Third pair, right ear slider"]
+        let top = pairSwitch("Third").frame.minY
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.63, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        #expect(try await eventually { slider.value as? String != "306 hertz" })
+        #expect(abs(pairSwitch("Third").frame.minY - top) < 1)
+        try await Task.sleep(for: .milliseconds(500))
+        let chosen = slider.value as? String
+        try await flip("Third")
+        #expect(try await eventually { !slider.exists })
+        try await flip("Second")
+        try await flip("Third")
+        #expect(try await eventually { slider.exists && slider.value as? String == chosen })
+        try await closeSheet()
+        #expect(layersButton.value as? String == "2 extra pairs on")
+        #expect(app.buttons["playButton"].label == "Pause", "It never stopped")
+        let timeLeft = app.staticTexts["Time left"]
+        #expect(timeLeft.label.hasPrefix("9 minutes") && timeLeft.label != "9 minutes, 59 seconds left", "The timer carried on")
+    }
+
+    @Test func aFavoriteWithThreePairsComesBack() async throws {
+        let example = SavedFavorite.layered[0]
+        try await launch(noise: .swells, noiseLevel: 0.5, extraPairs: Self.differentPairs)
+        #expect(layersButton.value as? String == "2 extra pairs on")
+        #expect(beat.label == "6 hertz, 10 hertz, and 3 hertz beats, Theta, Alpha, and Delta")
+        try await openFavorites()
+        saveRow.tap()
+        try await saveName(example.name)
+        try #require(await eventually { row(example).exists && row(example).isSelected })
+        try await closeSheet()
+
+        try await openLayers()
+        try await flip("Third")
+        try await flip("Second")
+        try await closeSheet()
+        try await choose(.pink)
+        #expect(layersButton.value as? String == "Off")
+        #expect(beat.label == "6 hertz beat, Theta · Deep meditation")
+        #expect(try await eventually { star.value as? String == "Current settings not saved" })
+
+        try await openFavorites()
+        row(example).tap()
+        #expect(try await eventually { star.isHittable && star.value as? String == "Current settings saved as Three speeds" })
+        #expect(layersButton.value as? String == "2 extra pairs on")
+        #expect(beat.label == "6 hertz, 10 hertz, and 3 hertz beats, Theta, Alpha, and Delta")
+        #expect(noiseMenu.value as? String == "Ocean swells" && noiseSlider.value as? String == "50%")
+        try await openLayers()
+        for (readout, value) in [("Second pair, left ear", 300), ("Second pair, right ear", 310),
+                                 ("Third pair, left ear", 500), ("Third pair, right ear", 503)] {
+            let element = app.buttons["\(readout) readout"]
+            #expect(try await swipeUpUntil { element.exists && element.label == "\(readout), \(value) hertz" })
+        }
+    }
+
+    /// Nothing in a row may wrap, or it would be taller than one with short text.
+    @Test func layeredFavoritesFitInTheList() async throws {
+        try await launch(noise: .swells, noiseLevel: 0.5, extraPairs: Self.differentPairs, favorites: SavedFavorite.layered)
+        try await openFavorites()
+        let rows = SavedFavorite.layered.map(row)
+        try #require(await eventually { rows[0].exists && rows[1].exists })
+        let line = app.staticTexts["Current settings are saved, as Three speeds"].frame.height / 2
+        #expect(rows[0].isSelected)
+        #expect(abs(rows[0].frame.height - rows[1].frame.height) < 1, "Three beats take no more room than one")
+        #expect(rows[0].frame.height < 7.2 * line, "A name and four lines, with the usual space around them")
+        keepScreenshot("Favorites with three pairs")
+        #expect(try await swipeUpUntil { rows[2].exists && rows[2].isHittable })
+        try await waitUntilStill(rows[2])
+        #expect(rows[2].frame.height - rows[1].frame.height < line * 1.6, "Only the beat moves to its own line")
+        keepScreenshot("Favorites with the longest beats")
+    }
+
+    @Test(arguments: [false, true])
+    func bothButtonsAreEasyToTapBesideTheLongestBeats(largeText: Bool) async throws {
+        try await launch(
+            first: (40, 999.5), extraPairs: Self.longestPairs, largeText ? Self.largestOrdinaryTextSize : []
+        )
+        #expect(beat.label == "959.5 hertz, 958.5 hertz, and 957.5 hertz beats, Too far apart for a clear beat")
+        keepScreenshot("Longest beats\(largeText ? ", large text" : "")")
+        #expect(abs(beat.frame.midX - app.frame.midX) < 1)
+        #expect(abs(layersButton.frame.minX - 8) < 1 && abs(app.frame.maxX - star.frame.maxX - 8) < 1)
+        #expect(abs(layersButton.frame.midY - star.frame.midY) < 0.6)
+        for button in [layersButton, star] {
+            #expect(button.isHittable && button.frame.width >= 44 && button.frame.height >= 44)
+        }
+        try await openLayers()
+        try await closeSheet()
+        try await openFavorites()
+        #expect(app.navigationBars["Favorites"].exists)
+    }
+
+    /// Everything on the main screen stays where it was, with the timer off and on.
+    @Test(arguments: [false, true])
+    func pairsMoveNothingOnTheMainScreen(timerOn: Bool) async throws {
+        func frames(_ extraPairs: [(Double, Double)]) async throws -> [String: CGRect] {
+            try await launch(timerMinutes: timerOn ? 10 : 0, wake: timerOn, extraPairs: extraPairs)
+            #expect(layersButton.isHittable && star.isHittable)
+            // Where space is tight, the rows move closer together just after launch.
+            let lowest = timerOn ? app.staticTexts["Timer explanation"] : app.buttons["Timer length"]
+            try await waitUntilStill(lowest)
+            // The beat's own frame only fits around the drawn text, which gets
+            // smaller as it shrinks. Its lower edge is the end of the row.
+            let endOfBeatRow = CGRect(x: 0, y: beat.frame.maxY, width: 0, height: 0)
+            return [
+                "Layers": layersButton, "Star": star,
+                "Waves": app.images["Left ear, right ear, and combined waves"], "Left readout": app.buttons["Left ear readout"],
+                "Left slider": app.sliders["Left ear slider"], "Right slider": app.sliders["Right ear slider"],
+                "Noise menu": noiseMenu, "Noise slider": noiseSlider, "Play": app.buttons["playButton"], "Lowest": lowest,
+            ].mapValues(\.frame).merging(["End of the beat row": endOfBeatRow]) { $1 }
+        }
+        let one = try await frames([])
+        for (extraPairs, reason) in [(Self.differentPairs, "Three beats"), ([(40, 999.5), (100, 106)], "One pair is too far apart")] {
+            let several = try await frames(extraPairs)
+            for (name, frame) in one {
+                let new = try #require(several[name])
+                // Far less than a pixel, because the frames come with rounding errors.
+                let isSame = abs(new.minY - frame.minY) < 0.01 && abs(new.height - frame.height) < 0.01
+                #expect(isSame, "\(reason): \(name) \(frame) became \(new)")
+            }
+            if !timerOn { try await expectNoScrolling() }
+        }
+    }
+
+    /// Scrolls through the sheet until each of these has been in reach, and returns their sizes.
+    ///
+    /// Reads the whole screen once per step. Looking up every element at every
+    /// step makes XCTest log so much inside the app that its own logging crashes there.
+    private func sizesInLayers(_ names: [String]) async throws -> [String: CGSize] {
+        func flatten(_ element: any XCUIElementSnapshot) -> [any XCUIElementSnapshot] {
+            [element] + element.children.flatMap(flatten)
+        }
+        var sizes: [String: CGSize] = [:]
+        let top = app.navigationBars["Layers"].frame.maxY
+        // Small steps, so that nothing passes by between two looks.
+        for _ in 0..<30 where sizes.count < names.count {
+            let screen = flatten(try app.snapshot())
+            for name in names where sizes[name] == nil {
+                guard let found = screen.first(where: { $0.identifier == name || $0.label == name }),
+                      found.frame.midY > top, found.frame.midY < app.frame.maxY,
+                      app.descendants(matching: .any)[name].firstMatch.isHittable
+                else { continue }
+                #expect(found.frame.minX >= 0 && found.frame.maxX <= app.frame.maxX, "\(name) fits the width")
+                sizes[name] = found.frame.size
+            }
+            // Along the edge, where there are no controls to move by accident.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.8))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.45)))
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        return sizes
+    }
+
+    /// Also measures that all the text grows, because the audit can't. See `layersPassTheAccessibilityAudit`.
+    @Test func largestTextSizeReachesEveryLayer() async throws {
+        let ears = ["Second pair, left ear", "Second pair, right ear", "Third pair, left ear", "Third pair, right ear"]
+        let texts = ears.map { "\($0) readout" } + [
+            "First pair, left 200 hertz, right 206 hertz, 6 hertz beat", "Second pair switch", "Second pair hint", "Third pair switch",
+            "Every pair plays at the same volume. The waves on the main screen show the first pair.",
+        ]
+        let controls = ears.flatMap { ["\($0) minus", "\($0) plus", "\($0) slider"] }
+        let extraPairs = [(210.0, 220.0), (500.0, 504.0)]
+        try await launch(extraPairs: extraPairs)
+        try await openLayers()
+        let usual = try await sizesInLayers(texts)
+
+        try await launch(extraPairs: extraPairs, Self.largestTextSize)
+        #expect(layersButton.isHittable && star.isHittable)
+        #expect(layersButton.frame.maxY <= beat.frame.minY && layersButton.frame.midX < app.frame.midX)
+        #expect(abs(layersButton.frame.midY - star.frame.midY) < 0.6, "They share a line")
+        try await openLayers()
+        keepScreenshot("Layers, largest text")
+        let large = try await sizesInLayers(texts + controls)
+        keepScreenshot("Layers, largest text, end")
+        for name in controls { #expect(large[name] != nil, "\(name) is in reach") }
+        for name in texts {
+            let before = try #require(usual[name])
+            let after = try #require(large[name])
+            #expect(after.height > 1.8 * before.height, "\(name) grows from \(before.height) to \(after.height)")
+        }
+    }
+
+    /// Leaves out the audit's check that text can grow. For that, it enlarges the
+    /// text and then measures it, which pushes the lower rows off the screen and
+    /// makes it report them. `largestTextSizeReachesEveryLayer` measures them instead.
+    @Test(arguments: [false, true])
+    func layersPassTheAccessibilityAudit(bothOn: Bool) async throws {
+        try await launch(extraPairs: bothOn ? Self.differentPairs : [])
+        try await openLayers()
+        let problems = try auditIssues().filter { !isFalseAlarm($0) && $0.auditType != .dynamicType }.map { issue in
+            "\(issue.detailedDescription) [\(issue.element.map { "\($0) \($0.frame)" } ?? "no element")]"
+        }
+        #expect(problems.isEmpty, "\(problems.joined(separator: "\n"))")
+    }
+
+    /// With 45 minutes, for the reason given in `passesTheAccessibilityAudit`.
+    @Test func threeBeatsPassTheAccessibilityAudit() async throws {
+        try await launch(timerMinutes: 45, extraPairs: Self.differentPairs)
+        let problems = try await auditProblems()
+        #expect(problems.isEmpty, "\(problems.map(\.description).joined(separator: "\n"))")
     }
 
     // MARK: - Helpers

@@ -155,6 +155,73 @@ struct SmoothnessTests {
         }
     }
 
+    // MARK: - Several pairs
+
+    private func layers(_ first: TonePair, _ second: TonePair? = nil, _ third: TonePair? = nil) -> ToneTargets {
+        ToneTargets(tones: first, secondPair: second, thirdPair: third, noiseLevel: 0, isPlaying: true)
+    }
+
+    /// Fading a pair in or out changes the levels a little with every sample.
+    private func expectNoJumps(in recorder: Recorder, highestFrequency: Double) {
+        let limit = stepLimit(highestFrequency: highestFrequency, sampleRate: recorder.sampleRate) + 1 / recorder.sampleRate
+        for channel in [recorder.left, recorder.right] {
+            #expect(largestStep(channel) < limit)
+        }
+    }
+
+    @Test(arguments: sampleRates)
+    func switchingPairsNeverJumps(sampleRate: Double) {
+        let first = TonePair(left: 200, right: 206)
+        let second = TonePair(left: 300, right: 310)
+        let third = TonePair(left: 500, right: 504)
+        var recorder = Recorder(sampleRate: sampleRate)
+        recorder.record(layers(first), seconds: 1.6)
+        // Each alone, both together, and one coming in as the other goes out.
+        for targets in [layers(first, second), layers(first, second, third), layers(first, nil, third),
+                        layers(first, second), layers(first), layers(first, second, third), layers(first)] {
+            recorder.record(targets, seconds: 1.6)
+        }
+        // Many times faster than the fade.
+        for step in 0..<60 {
+            recorder.record(
+                layers(first, step.isMultiple(of: 2) ? second : nil, step.isMultiple(of: 3) ? third : nil),
+                seconds: [0.01, 0.07, 0.002, 0.3][step % 4]
+            )
+        }
+        recorder.record(layers(first, second), seconds: 0.1)
+        expectNoJumps(in: recorder, highestFrequency: 504)
+    }
+
+    @Test(arguments: sampleRates)
+    func movingAllSixFrequenciesNeverJumps(sampleRate: Double) {
+        var recorder = Recorder(sampleRate: sampleRate)
+        let low = layers(TonePair(left: 40, right: 50), TonePair(left: 140, right: 130), TonePair(left: 240, right: 270))
+        let high = layers(TonePair(left: 800, right: 700), TonePair(left: 900, right: 950), TonePair(left: 1_000, right: 990))
+        recorder.record(low, seconds: 1.6)
+        for _ in 0..<5 {
+            recorder.record(high, seconds: 0.07)
+            // Shorter than the 50 ms glide.
+            recorder.record(low, seconds: 0.02)
+        }
+        expectNoJumps(in: recorder, highestFrequency: 1_000)
+    }
+
+    @Test(arguments: sampleRates)
+    func favoritesWithOneAndThreePairsNeverJump(sampleRate: Double) {
+        let one = Sound(left: 200, right: 206, noiseLevel: 0, noiseType: .pink)
+        let three = Sound(
+            left: 100, right: 104, noiseLevel: 0, noiseType: .pink,
+            extraPairs: [TonePair(left: 300, right: 304), TonePair(left: 500, right: 504)]
+        )
+        var settings = Settings()
+        var recorder = Recorder(sampleRate: sampleRate)
+        for (sound, seconds) in [(one, 1.6), (three, 2), (one, 2), (three, 0.4), (one, 0.1), (three, 0.02), (one, 1), (three, 2)] {
+            settings.sound = sound
+            recorder.record(ToneControls(settings).playingTargets, seconds: seconds)
+        }
+        expectNoJumps(in: recorder, highestFrequency: 504)
+    }
+
     @Test func cuttingIsImmediateAndFadesBackIn() {
         var generator = BinauralGenerator(sampleRate: 48_000)
         var left = [Float](repeating: 0, count: 96_000)

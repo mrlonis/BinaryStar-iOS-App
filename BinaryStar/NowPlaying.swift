@@ -8,7 +8,7 @@ import MediaPlayer
 /// The lock screen display, and play and pause from there or from headphones.
 final class NowPlaying {
     struct Info {
-        var beat: Beat
+        var beats: Beats
         var isPlaying: Bool
         /// The timer's full length and what's left of it, in seconds.
         var timer: (length: Double, remaining: Double)?
@@ -33,7 +33,7 @@ final class NowPlaying {
 
     func show(_ info: Info) {
         var values: [String: Any] = [
-            MPMediaItemPropertyTitle: "\(Frequency.text(info.beat.frequency)) Hz beat",
+            MPMediaItemPropertyTitle: info.beats.text,
             MPMediaItemPropertyArtist: "Binary Star",
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,

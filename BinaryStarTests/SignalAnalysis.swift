@@ -70,24 +70,48 @@ func amplitude(of frequency: Double, in signal: [Float], sampleRate: Double) -> 
     return 2 * hypot(sine, cosine) / Double(signal.count)
 }
 
-/// The largest sample left after removing one frequency. Near zero means the
-/// signal is that pure tone and nothing else.
-func largestResidual(afterRemoving frequency: Double, from signal: [Float], sampleRate: Double) -> Double {
-    var sine = 0.0
-    var cosine = 0.0
-    for (index, sample) in signal.enumerated() {
-        let angle = 2 * Double.pi * frequency * Double(index) / sampleRate
-        sine += Double(sample) * sin(angle)
-        cosine += Double(sample) * cos(angle)
+/// The largest sample left after removing these frequencies. Near zero means the
+/// signal is those pure tones and nothing else.
+func largestResidual(afterRemoving frequencies: Double..., from signal: [Float], sampleRate: Double) -> Double {
+    var rest = signal.map(Double.init)
+    for frequency in frequencies {
+        var sine = 0.0
+        var cosine = 0.0
+        for (index, sample) in signal.enumerated() {
+            let angle = 2 * Double.pi * frequency * Double(index) / sampleRate
+            sine += Double(sample) * sin(angle)
+            cosine += Double(sample) * cos(angle)
+        }
+        sine *= 2 / Double(signal.count)
+        cosine *= 2 / Double(signal.count)
+        for index in rest.indices {
+            let angle = 2 * Double.pi * frequency * Double(index) / sampleRate
+            rest[index] -= sine * sin(angle) + cosine * cos(angle)
+        }
     }
-    sine *= 2 / Double(signal.count)
-    cosine *= 2 / Double(signal.count)
-    var largest = 0.0
-    for (index, sample) in signal.enumerated() {
-        let angle = 2 * Double.pi * frequency * Double(index) / sampleRate
-        largest = max(largest, abs(Double(sample) - sine * sin(angle) - cosine * cos(angle)))
+    return rest.reduce(0) { max($0, abs($1)) }
+}
+
+/// The exact frequency of the tone nearest to a whole number of Hz, among others.
+///
+/// Compares the tone's position in its cycle between the two halves of the
+/// signal. Tones at other whole numbers cancel out of that, if each half lasts a
+/// whole number of seconds. The tone must be less than half a cycle per half
+/// away from the guess.
+func frequency(near guess: Double, in signal: [Float], sampleRate: Double) -> Double {
+    let half = signal.count / 2
+    func phase(from start: Int) -> Double {
+        var sine = 0.0
+        var cosine = 0.0
+        for index in start..<(start + half) {
+            let angle = 2 * Double.pi * guess * Double(index) / sampleRate
+            sine += Double(signal[index]) * sin(angle)
+            cosine += Double(signal[index]) * cos(angle)
+        }
+        return atan2(cosine, sine)
     }
-    return largest
+    let change = (phase(from: half) - phase(from: 0)).remainder(dividingBy: 2 * .pi)
+    return guess + change / (2 * .pi) * sampleRate / Double(half)
 }
 
 func peak(_ signal: some Sequence<Float>) -> Double {
