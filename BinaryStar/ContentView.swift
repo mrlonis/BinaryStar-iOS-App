@@ -111,11 +111,11 @@ struct ContentView: View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .trailing, spacing: 0) {
                 star
-                BeatReadout(beat: player.beat)
+                BeatReadout(beats: player.beats)
             }
         } else {
             BeatReadout(
-                beat: player.beat,
+                beats: player.beats,
                 numberInset: Self.starMargin + FavoritesButton.minimumSize - Self.margin
             )
             .overlay(alignment: Alignment(horizontal: .trailing, vertical: .beatNumber)) { star }

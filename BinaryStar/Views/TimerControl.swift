@@ -37,7 +37,7 @@ struct TimerControl: View {
                     endingPicker.pickerStyle(.segmented)
                 }
 
-                Text(explanation)
+                Text(ending.explanation(for: player.settings.allTones))
                     .accessibilityIdentifier("Timer explanation")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -111,17 +111,6 @@ struct TimerControl: View {
             Text("Wake").tag(SessionEnding.wake)
         }
         .accessibilityIdentifier("Timer ending")
-    }
-
-    private var explanation: String {
-        switch ending {
-        case .sleep:
-            "Fades to silence over the last 2 minutes."
-        case .wake where player.settings.tones.atWake == player.settings.tones:
-            "Fades out over the last 10 seconds. The beat is already 16 Hz or faster."
-        case .wake:
-            "Widens the beat to 16 Hz over the last 3 minutes, then fades out."
-        }
     }
 }
 

@@ -6,10 +6,14 @@
 import SwiftUI
 
 struct BeatReadout: View {
-    let beat: Beat
+    let beats: Beats
     /// Room to leave on each side of the number, so that it stays centered.
     var numberInset = 0.0
-    @ScaledMetric(relativeTo: .largeTitle) private var size = 52
+    /// The longest text with three beats needs 0.32 on the narrowest phone, at
+    /// the largest text size.
+    static let smallestScale = 0.25
+    static let fullSize = 52.0
+    @ScaledMetric(relativeTo: .largeTitle) private var size = fullSize
     @ScaledMetric(relativeTo: .largeTitle) private var compactSize = 44
 
     var body: some View {
@@ -20,7 +24,7 @@ struct BeatReadout: View {
             }
             .padding(.horizontal, numberInset)
             .alignmentGuide(.beatNumber) { $0[VerticalAlignment.center] }
-            Text(beat.label)
+            Text(beats.label)
                 .font(.headline)
                 .fontWeight(.regular)
                 .foregroundStyle(.secondary)
@@ -29,7 +33,7 @@ struct BeatReadout: View {
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(Frequency.spokenText(beat.frequency)) beat, \(beat.label)")
+        .accessibilityLabel("\(beats.spokenText), \(beats.spokenLabel)")
         .accessibilityIdentifier("Beat")
     }
 
@@ -43,11 +47,11 @@ struct BeatReadout: View {
             .frame(maxWidth: .infinity)
             .fixedSize(horizontal: false, vertical: true)
             .overlay {
-                Text("\(Frequency.text(beat.frequency)) Hz beat")
+                Text(beats.text)
                     .font(font)
                     .foregroundStyle(.beat)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.5)
+                    .minimumScaleFactor(Self.smallestScale)
             }
     }
 }

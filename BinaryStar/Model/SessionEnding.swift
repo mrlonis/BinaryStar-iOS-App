@@ -43,8 +43,23 @@ nonisolated enum SessionEnding: UInt8, Sendable, AtomicRepresentable {
     }
 }
 
+nonisolated extension SessionEnding {
+    /// What this ending does to these pairs, for under the timer.
+    func explanation(for pairs: [TonePair]) -> String {
+        let isOnePair = pairs.count == 1
+        return switch self {
+        case .sleep:
+            "Fades to silence over the last 2 minutes."
+        case .wake where pairs.allSatisfy({ $0.atWake == $0 }):
+            "Fades out over the last 10 seconds. The \(isOnePair ? "beat is" : "beats are") already 16 Hz or faster."
+        case .wake:
+            "Widens the \(isOnePair ? "beat" : "beats") to 16 Hz over the last 3 minutes, then fades out."
+        }
+    }
+}
+
 /// The two tones, and where the Wake ending takes them.
-nonisolated struct TonePair: Equatable, Sendable {
+nonisolated struct TonePair: Equatable, Codable, Sendable {
     var left: Double
     var right: Double
 

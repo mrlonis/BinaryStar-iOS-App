@@ -32,10 +32,13 @@ final class Player {
     private(set) var secondsRemaining: Int?
     /// The tones being heard. They differ from the settings only near a Wake ending.
     private(set) var liveTones: TonePair
+    /// The same for the extra pairs that are on.
+    private(set) var liveExtraTones: [TonePair]
 
-    var beat: Beat {
-        Beat(left: liveTones.left, right: liveTones.right)
-    }
+    /// The first pair's beat, which the waves show.
+    var beat: Beat { Beat(liveTones) }
+    /// Every pair's beat.
+    var beats: Beats { Beats([beat] + liveExtraTones.map(Beat.init)) }
 
     /// Whether a countdown is under way, including while it's paused.
     var isTimerRunning: Bool {
@@ -60,6 +63,7 @@ final class Player {
         self.settings = settings
         self.controls = controls
         liveTones = settings.tones
+        liveExtraTones = settings.extraTones
         engine = AudioEngineHost(controls: controls)
         events = AudioSessionEvents { [weak self] event in
             // Silence the output right here on the notification's own thread.
@@ -175,8 +179,10 @@ final class Player {
         // While playing, the audio thread knows best, because it may be gliding.
         let wakeAmount = isPlaying ? controls.wakeAmount : settings.ending.wakeAmount(remaining: remaining)
         let tones = settings.tones.moved(toWakeBy: wakeAmount)
+        let extraTones = settings.extraTones.map { $0.moved(toWakeBy: wakeAmount) }
         if secondsRemaining != seconds { secondsRemaining = seconds }
         if liveTones != tones { liveTones = tones }
+        if liveExtraTones != extraTones { liveExtraTones = extraTones }
     }
 
     // MARK: - Lock screen
@@ -187,7 +193,7 @@ final class Player {
         let remaining = controls.timeRemaining
         nowPlaying?.show(
             NowPlaying.Info(
-                beat: Beat(left: settings.leftFrequency, right: settings.rightFrequency),
+                beats: Beats(settings.allTones),
                 isPlaying: isPlaying,
                 timer: remaining.isFinite ? (settings.sessionLength, remaining) : nil
             )
