@@ -5,11 +5,11 @@
 
 import SwiftUI
 
-/// A star that opens the favorites, filled in when the current settings are one of them.
+/// A star that opens the favorites, filled in when the current sound is one of them.
 struct FavoritesButton: View {
     static let minimumSize = 44.0
 
-    /// The name of the favorite that matches the current settings.
+    /// The name of the favorite that matches the current sound.
     let savedName: String?
     let action: () -> Void
 
@@ -21,7 +21,7 @@ struct FavoritesButton: View {
                 .contentShape(.rect)
         }
         .accessibilityLabel("Favorites")
-        .accessibilityValue(savedName.map { "Current settings saved as \($0)" } ?? "Current settings not saved")
+        .accessibilityValue(savedName.map { "This sound is saved as \($0)" } ?? "This sound isn’t saved")
         .accessibilityIdentifier("favoritesButton")
     }
 }

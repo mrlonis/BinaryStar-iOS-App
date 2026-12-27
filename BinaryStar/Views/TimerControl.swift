@@ -14,6 +14,8 @@ struct TimerControl: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var minutes: Int { player.settings.timerMinutes }
+    private var shortLength: String { minutes == 0 ? "Off" : "\(minutes) min" }
+    private var spokenLength: String { minutes == 0 ? "Off" : "\(minutes) minutes" }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -84,6 +86,7 @@ struct TimerControl: View {
             Text("\(time.formatted(.time(pattern: .minuteSecond))) left")
                 .monospacedDigit()
                 .accessibilityLabel("\(time.formatted(.units(allowed: [.minutes, .seconds], width: .wide))) left")
+                .accessibilityAddTraits(.updatesFrequently)
                 .accessibilityIdentifier("Time left")
         }
     }
@@ -91,6 +94,7 @@ struct TimerControl: View {
     @ViewBuilder private var resetButton: some View {
         if player.isTimerRunning, !player.isPlaying {
             Button("Reset", action: player.resetTimer)
+                .tint(.accentText)
                 .contentShape([.interaction, .accessibility], TapTarget())
                 .accessibilityLabel("Reset timer")
         }
@@ -99,7 +103,7 @@ struct TimerControl: View {
     private var lengthButton: some View {
         Button(action: open) {
             HStack(spacing: 5) {
-                Text(minutes == 0 ? "Off" : "\(minutes) min")
+                Text(shortLength)
                 Image(systemName: "chevron.right")
                     .imageScale(.small)
             }
@@ -108,7 +112,9 @@ struct TimerControl: View {
             .padding(.vertical, 7)
         }
         .contentShape([.interaction, .accessibility], TapTarget())
-        .accessibilityLabel("Timer, \(minutes == 0 ? "Off" : "\(minutes) minutes")")
+        .tint(.accentText)
+        .accessibilityLabel("Timer, \(spokenLength)")
+        .accessibilityInputLabels(["Timer", shortLength, spokenLength])
         .accessibilityIdentifier("Timer length")
     }
 }

@@ -83,7 +83,7 @@ struct FavoritesList: View {
 
     @ViewBuilder private var saveRow: some View {
         if let match {
-            saveLabel("Current settings are saved", symbol: "star.fill") {
+            saveLabel("This sound is saved", symbol: "star.fill") {
                 Text(verbatim: "as \(match.name)")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -91,9 +91,9 @@ struct FavoritesList: View {
             .accessibilityElement(children: .combine)
         } else {
             Button(action: nameNew) {
-                saveLabel("Save current settings", symbol: "plus") { SoundText(sound: sound) }
+                saveLabel("Save this sound", symbol: "plus") { SoundText(sound: sound) }
             }
-            .accessibilityLabel("Save current settings, \(sound.spokenText)")
+            .accessibilityLabel("Save this sound, \(sound.spokenText)")
         }
     }
 

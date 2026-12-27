@@ -28,6 +28,8 @@ struct NoiseSlider: View {
 
             Slider(value: $level, in: 0...1, step: 0.01)
                 .accessibilityLabel(type.name)
+                // So that for Voice Control, the name means only the menu.
+                .accessibilityInputLabels(["Noise volume"])
                 .accessibilityValue(percentage)
                 .accessibilityIdentifier("Noise slider")
         }
@@ -92,6 +94,7 @@ struct NoiseSlider: View {
                 .menuOrder(.fixed)
                 .alignmentGuide(.bottom) { $0[.bottom] - reachBelow }
                 .accessibilityLabel("Noise type")
+                .accessibilityInputLabels([type.name, "Noise type"])
                 .accessibilityValue(type.name)
                 .accessibilityIdentifier("Noise type")
             }

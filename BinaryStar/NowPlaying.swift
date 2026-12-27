@@ -31,10 +31,19 @@ final class NowPlaying {
         }
     }
 
+    /// The galaxy from the app's icon. Loaded once, the first time it's needed.
+    private static let artwork = artwork(showing: UIImage(resource: .lockScreen))
+
+    /// `nonisolated`, because the system asks for the picture on its own thread.
+    private nonisolated static func artwork(showing image: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+    }
+
     func show(_ info: Info) {
         var values: [String: Any] = [
             MPMediaItemPropertyTitle: info.beats.text,
             MPMediaItemPropertyArtist: "Binary Star",
+            MPMediaItemPropertyArtwork: Self.artwork,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
             MPNowPlayingInfoPropertyPlaybackRate: info.isPlaying ? 1.0 : 0.0,

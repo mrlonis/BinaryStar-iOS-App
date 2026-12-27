@@ -838,12 +838,12 @@ struct BinaryStarUITests {
         }
         #expect(toneSlider.label == "Tone volume" && toneSlider.value as? String == "100%")
         #expect(!app.staticTexts["Tones"].exists && !app.staticTexts["100%"].exists, "VoiceOver gets both from the slider alone")
-        #expect(star.value as? String == "Current settings saved as Evening sit")
+        #expect(star.value as? String == "This sound is saved as Evening sit")
         let before = try screen()
 
         try await dragToneSlider(from: 0.95, to: 0.5)
         try #require(await eventually { toneSlider.value as? String != "100%" })
-        #expect(star.value as? String == "Current settings not saved")
+        #expect(star.value as? String == "This sound isn’t saved")
         let after = try screen()
         try #require(after.count == before.count)
         let changed = Set(zip(after, before).filter { $0.state != $1.state }.map(\.0.name))
@@ -854,7 +854,7 @@ struct BinaryStarUITests {
         #expect(try await eventually { toneSlider.value as? String == "10%" })
         try await dragToneSlider(from: 0.04, to: 1.1)
         #expect(try await eventually { toneSlider.value as? String == "100%" })
-        #expect(try await eventually { star.value as? String == "Current settings saved as Evening sit" })
+        #expect(try await eventually { star.value as? String == "This sound is saved as Evening sit" })
         #expect(try screen().map(\.state) == before.map(\.state))
     }
 
@@ -878,16 +878,16 @@ struct BinaryStarUITests {
         try #require(await eventually { app.alerts["Save favorite"].exists })
         #expect(app.alerts.staticTexts["Left 200 · Right 206 · Tones 60% · Pink 20%"].exists)
         try await saveName("Soft")
-        #expect(try await eventually { app.staticTexts["Current settings are saved, as Soft"].exists })
+        #expect(try await eventually { app.staticTexts["This sound is saved, as Soft"].exists })
         keepScreenshot("Quiet favorites")
         for (favorite, volume) in [(quiet[0], "10%"), (quiet[1], "60%")] {
             row(favorite).tap()
-            #expect(try await eventually { star.isHittable && star.value as? String == "Current settings saved as \(favorite.name)" })
+            #expect(try await eventually { star.isHittable && star.value as? String == "This sound is saved as \(favorite.name)" })
             #expect(toneSlider.value as? String == volume)
             try await openFavorites()
         }
         app.buttons["Soft, left 200 hertz, right 206 hertz, tones 60 percent, pink noise 20 percent, 6 hertz beat"].tap()
-        #expect(try await eventually { star.isHittable && star.value as? String == "Current settings saved as Soft" })
+        #expect(try await eventually { star.isHittable && star.value as? String == "This sound is saved as Soft" })
         #expect(toneSlider.value as? String == "60%" && noiseSlider.value as? String == "20%")
     }
 
@@ -959,7 +959,7 @@ struct BinaryStarUITests {
             #expect(try await eventually { noiseMenu.value as? String == noise.name && noiseSlider.label == noise.name })
             #expect(noiseMenu.label == "Noise type")
             #expect(try await eventually { noiseSlider.value as? String == "20%" }, "The slider doesn't move")
-            let starValue = noise == .pink ? "Current settings saved as Evening sit" : "Current settings not saved"
+            let starValue = noise == .pink ? "This sound is saved as Evening sit" : "This sound isn’t saved"
             #expect(try await eventually { star.value as? String == starValue })
             #expect(try await eventually { playButton.label == playLabel })
             #expect(try await eventually {
@@ -980,13 +980,13 @@ struct BinaryStarUITests {
         #expect(app.alerts.staticTexts["Left 200 · Right 206 · Ocean surf 20%"].exists)
         try await saveName("Shore")
         app.buttons["Close"].tap()
-        #expect(try await eventually { star.isHittable && star.value as? String == "Current settings saved as Shore" })
+        #expect(try await eventually { star.isHittable && star.value as? String == "This sound is saved as Shore" })
 
         try await choose(.pink)
-        #expect(try await eventually { star.value as? String == "Current settings not saved" })
+        #expect(try await eventually { star.value as? String == "This sound isn’t saved" })
         try await openFavorites()
         app.buttons["Shore, left 200 hertz, right 206 hertz, ocean surf 20 percent, 6 hertz beat"].tap()
-        #expect(try await eventually { star.isHittable && star.value as? String == "Current settings saved as Shore" })
+        #expect(try await eventually { star.isHittable && star.value as? String == "This sound is saved as Shore" })
         #expect(noiseMenu.value as? String == "Ocean surf")
         #expect(noiseSlider.label == "Ocean surf" && noiseSlider.value as? String == "20%")
     }
@@ -1066,7 +1066,7 @@ struct BinaryStarUITests {
 
     private var star: XCUIElement { app.buttons["favoritesButton"] }
     private var saveRow: XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save current settings'")).firstMatch
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save this sound'")).firstMatch
     }
 
     private func openFavorites() async throws {
@@ -1104,7 +1104,7 @@ struct BinaryStarUITests {
     @Test func savingAndUsingAFavorite() async throws {
         try await launch()
         #expect(star.label == "Favorites")
-        #expect(star.value as? String == "Current settings not saved")
+        #expect(star.value as? String == "This sound isn’t saved")
         try await openFavorites()
         #expect(app.staticTexts["No favorites yet"].exists)
         #expect(!app.buttons["Edit"].exists, "There's nothing to edit")
@@ -1118,11 +1118,11 @@ struct BinaryStarUITests {
         // The list stays open.
         let favorite = app.buttons["6 Hz beat, left 200 hertz, right 206 hertz, pink noise 20 percent, 6 hertz beat"]
         #expect(try await eventually { favorite.exists && favorite.isSelected })
-        #expect(app.staticTexts["Current settings are saved, as 6 Hz beat"].exists)
+        #expect(app.staticTexts["This sound is saved, as 6 Hz beat"].exists)
         #expect(!saveRow.exists, "The same settings can't be saved twice")
         #expect(app.buttons["Edit"].exists && !app.staticTexts["No favorites yet"].exists)
         app.buttons["Close"].tap()
-        #expect(try await eventually { star.isHittable && star.value as? String == "Current settings saved as 6 Hz beat" })
+        #expect(try await eventually { star.isHittable && star.value as? String == "This sound is saved as 6 Hz beat" })
 
         for slider in [app.sliders["Left ear slider"], app.sliders["Noise slider"]] {
             slider.coordinate(withNormalizedOffset: CGVector(dx: slider.identifier == "Noise slider" ? 0.2 : 0.5, dy: 0.5))
@@ -1130,7 +1130,7 @@ struct BinaryStarUITests {
         }
         // XCTest drops a tap that comes too soon after a drag.
         try await Task.sleep(for: .milliseconds(500))
-        #expect(try await eventually { star.value as? String == "Current settings not saved" })
+        #expect(try await eventually { star.value as? String == "This sound isn’t saved" })
         #expect(app.buttons["Left ear readout"].label != "Left ear, 200 hertz")
         #expect(app.sliders["Noise slider"].value as? String != "20%")
 
@@ -1138,7 +1138,7 @@ struct BinaryStarUITests {
         #expect(!favorite.isSelected)
         favorite.tap()
         #expect(try await eventually { star.isHittable }, "The list closes")
-        #expect(star.value as? String == "Current settings saved as 6 Hz beat")
+        #expect(star.value as? String == "This sound is saved as 6 Hz beat")
         #expect(app.buttons["Left ear readout"].label == "Left ear, 200 hertz")
         #expect(app.buttons["Right ear readout"].label == "Right ear, 206 hertz")
         #expect(app.sliders["Noise slider"].value as? String == "20%")
@@ -1150,19 +1150,19 @@ struct BinaryStarUITests {
         try await openFavorites()
         saveRow.tap()
         try await saveName("Morning")
-        #expect(try await eventually { app.staticTexts["Current settings are saved, as Morning"].exists })
+        #expect(try await eventually { app.staticTexts["This sound is saved, as Morning"].exists })
 
         try await swipe("Morning, left 200 hertz, right 206 hertz, pink noise 20 percent, 6 hertz beat", thenTap: "Rename")
         try #require(await eventually { app.alerts["Rename favorite"].exists })
         #expect(app.alerts.textFields.firstMatch.value as? String == "Morning")
         try await saveName("Night")
-        #expect(try await eventually { app.staticTexts["Current settings are saved, as Night"].exists })
+        #expect(try await eventually { app.staticTexts["This sound is saved, as Night"].exists })
     }
 
     @Test func deletingFavorites() async throws {
         let labels = SavedFavorite.examples.map(\.label)
         try await launch(favorites: SavedFavorite.examples)
-        #expect(star.value as? String == "Current settings saved as Evening sit")
+        #expect(star.value as? String == "This sound is saved as Evening sit")
         try await openFavorites()
 
         // By swiping. The matching one goes, so the settings are no longer saved.
@@ -1198,7 +1198,7 @@ struct BinaryStarUITests {
         #expect(saveRow.isEnabled)
         app.buttons["Close"].tap()
         #expect(try await eventually { star.isHittable })
-        #expect(star.value as? String == "Current settings not saved")
+        #expect(star.value as? String == "This sound isn’t saved")
         #expect(app.buttons["Left ear readout"].label == "Left ear, 200 hertz", "The sound never changed")
     }
 
@@ -1253,7 +1253,7 @@ struct BinaryStarUITests {
         try #require(isReachable)
         try await waitUntilStill(last)
         last.tap()
-        #expect(try await eventually { star.isHittable && star.value as? String == "Current settings saved as Reading" })
+        #expect(try await eventually { star.isHittable && star.value as? String == "This sound is saved as Reading" })
     }
 
     /// Shows at most one favorite. The audit enlarges the text as it measures,
@@ -1423,11 +1423,11 @@ struct BinaryStarUITests {
         try await choose(.pink)
         #expect(layersButton.value as? String == "Off")
         #expect(beat.label == "6 hertz beat, Theta · Deep meditation")
-        #expect(try await eventually { star.value as? String == "Current settings not saved" })
+        #expect(try await eventually { star.value as? String == "This sound isn’t saved" })
 
         try await openFavorites()
         row(example).tap()
-        #expect(try await eventually { star.isHittable && star.value as? String == "Current settings saved as Three speeds" })
+        #expect(try await eventually { star.isHittable && star.value as? String == "This sound is saved as Three speeds" })
         #expect(layersButton.value as? String == "2 extra pairs on")
         #expect(beat.label == "6 hertz, 10 hertz, and 3 hertz beats, Theta, Alpha, and Delta")
         #expect(noiseMenu.value as? String == "Ocean swells" && noiseSlider.value as? String == "50%")
@@ -1445,7 +1445,7 @@ struct BinaryStarUITests {
         try await openFavorites()
         let rows = SavedFavorite.layered.map(row)
         try #require(await eventually { rows[0].exists && rows[1].exists })
-        let line = app.staticTexts["Current settings are saved, as Three speeds"].frame.height / 2
+        let line = app.staticTexts["This sound is saved, as Three speeds"].frame.height / 2
         #expect(rows[0].isSelected)
         #expect(abs(rows[0].frame.height - rows[1].frame.height) < 1, "Three beats take no more room than one")
         #expect(rows[0].frame.height < 7.2 * line, "A name and four lines, with the usual space around them")

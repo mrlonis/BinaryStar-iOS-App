@@ -28,6 +28,7 @@ struct ToneSlider: View {
         .accessibilityRepresentation {
             slider
                 .accessibilityLabel("Tone volume")
+                .accessibilityInputLabels(["Tones", "Tone volume"])
                 .accessibilityValue(percentage)
                 .accessibilityIdentifier("Tone slider")
         }

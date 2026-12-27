@@ -41,7 +41,7 @@ struct WaveDisplay: View {
             trace(labeled ? "Right ear" : nil, color: .rightEar, heights: 26...38) { context, size in
                 drawTone(cycles: traces.rightCycles, phase: scroll.right, color: .rightEar, in: context, size: size)
             }
-            trace(labeled ? "Combined, one second" : nil, color: .beat, heights: 44...80) { context, size in
+            trace(labeled ? "Both ears together, one second" : nil, color: .beat, heights: 44...80) { context, size in
                 drawCombined(scroll, in: context, size: size)
             }
         }

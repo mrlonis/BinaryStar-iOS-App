@@ -20,9 +20,12 @@ struct ContentView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Whether the rows need more height than the full-size Play button leaves them.
     @State private var isTight = false
-    @State private var openSheet: Sheet?
+    /// Not private, so that tests can begin with a sheet open.
+    @State var openSheet: Sheet?
+    /// True until a sheet has finished closing. An alert shown before that gets lost.
+    @State private var isBehindSheet = false
 
-    private enum Sheet: Identifiable {
+    enum Sheet: Identifiable, CaseIterable {
         case favorites, layers, timer, settings
         var id: Self { self }
     }
@@ -65,13 +68,22 @@ struct ContentView: View {
         .ignoresSafeArea(.keyboard)
         .background(.black)
         .preferredColorScheme(.dark)
-        .sheet(item: $openSheet) { sheet in
-            switch sheet {
-            case .favorites: FavoritesList(player: player, favorites: favorites)
-            case .layers: LayersSheet(player: player)
-            case .timer: TimerSheet(player: player)
-            case .settings: SettingsSheet(player: player)
+        .audioAlert(for: player, isInFront: !isBehindSheet)
+        .onChange(of: openSheet, initial: true) {
+            if openSheet != nil { isBehindSheet = true }
+        }
+        .sheet(item: $openSheet) {
+            isBehindSheet = openSheet != nil
+        } content: { sheet in
+            Group {
+                switch sheet {
+                case .favorites: FavoritesList(player: player, favorites: favorites)
+                case .layers: LayersSheet(player: player)
+                case .timer: TimerSheet(player: player)
+                case .settings: SettingsSheet(player: player)
+                }
             }
+            .audioAlert(for: player, isInFront: openSheet != nil)
         }
         // Catches anything that changed while the app was suspended.
         .onChange(of: scenePhase) {
@@ -111,9 +123,6 @@ struct ContentView: View {
                 )
                 TimerControl(player: player) { openSheet = .timer }
 
-                if let message = player.errorMessage {
-                    note(message, symbol: "exclamationmark.triangle")
-                }
                 ForEach(player.hints, id: \.self) { hint in
                     note(hint.message, symbol: hint == .monoAudio ? "ear" : "headphones")
                 }
