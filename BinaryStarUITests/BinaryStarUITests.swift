@@ -419,11 +419,13 @@ struct BinaryStarUITests {
 
     /// Scrolls the open menu, where it's taller than the screen.
     private func revealInTimerMenu(_ item: XCUIElement) async throws {
-        for _ in 0..<8 where !(item.exists && item.isHittable) {
-            app.swipeUp()
-            _ = try await eventually(within: 1) { item.exists && item.isHittable }
+        // A row can be tapped before all of it is showing.
+        func isShowing() -> Bool { item.exists && item.isHittable && app.frame.contains(item.frame) }
+        for _ in 0..<8 where !isShowing() {
+            if item.exists, item.frame.midY < app.frame.midY { app.swipeDown() } else { app.swipeUp() }
+            _ = try await eventually(within: 1, isShowing)
         }
-        try #require(item.exists && item.isHittable)
+        try #require(isShowing())
         try await waitUntilStill(item)
     }
 
@@ -583,17 +585,17 @@ struct BinaryStarUITests {
         #expect(frame.minX >= 0 && frame.maxX <= app.frame.maxX && frame.maxY <= app.frame.maxY)
         #expect(frame.height > 1.4 * oneLine, "It wraps instead of being cut off")
         // The bells are below it.
-        try await revealInTimerMenu(bellSoundMenu)
-        keepScreenshot("Timer menu, bells, largest text")
         for bell in [startBellSwitch, endBellSwitch, bellSoundMenu] {
+            try await revealInTimerMenu(bell)
             #expect(bell.isHittable && bell.frame.minX >= 0 && bell.frame.maxX <= app.frame.maxX && bell.frame.maxY <= app.frame.maxY)
         }
+        keepScreenshot("Timer menu, bells, largest text")
         // Getting to the bells can scroll it out of view.
-        for _ in 0..<4 where !easeInSwitch.isHittable {
+        for _ in 0..<4 where !(easeInSwitch.exists && easeInSwitch.isHittable) {
             app.swipeDown()
-            _ = try await eventually(within: 1) { easeInSwitch.isHittable }
+            _ = try await eventually(within: 1) { easeInSwitch.exists && easeInSwitch.isHittable }
         }
-        try #require(easeInSwitch.isHittable)
+        try #require(easeInSwitch.exists && easeInSwitch.isHittable)
         try await waitUntilStill(easeInSwitch)
         try await tapInTimerMenu(easeInSwitch)
         #expect(try await swipeUpUntil { explanation.exists && explanation.label.hasPrefix("Eases in from 12 Hz over 2.5 minutes.") })
