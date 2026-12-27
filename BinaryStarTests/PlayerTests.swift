@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import MediaPlayer
 import Testing
 @testable import BinaryStar
 
@@ -293,6 +294,181 @@ struct PlayerTests {
         #expect(player.beat.frequency > 12)
         #expect(favorites.match(for: player.settings.sound) == second)
         #expect(player.isPlaying)
+        player.pause()
+    }
+
+    // MARK: - Ease-in
+
+    /// Sets the timer to 10 minutes, with ease-in on.
+    private func turnOnEaseIn(ending: SessionEnding = .sleep) {
+        player.settings.timerMinutes = 10
+        player.settings.ending = ending
+        player.settings.easesIn = true
+    }
+
+    /// Everything the big number shows during this time.
+    private func readings(for seconds: Double) async throws -> [Double] {
+        var readings = [player.beat.frequency]
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+            if player.beat.frequency != readings.last { readings.append(player.beat.frequency) }
+        }
+        return readings
+    }
+
+    @Test func theReadoutFollowsAnEaseIn() async throws {
+        let favorites = Favorites(defaults: try #require(UserDefaults(suiteName: "PlayerTests")))
+        let favorite = favorites.add(player.settings.sound, name: "Saved")
+        turnOnEaseIn()
+        player.settings.secondPair = ExtraPair(pair(300, 290), isOn: true)
+        player.settings.thirdPair = ExtraPair(pair(500, 530), isOn: true)
+        #expect(player.beats.text == "6 + 10 + 30 Hz", "The chosen beats, before it starts")
+        let settings = player.settings
+        player.play()
+        #expect(player.beats.text == "12 + 30 Hz beats", "It's there right away")
+        #expect(try await eventually { player.secondsRemaining == 599 })
+        #expect(player.beat.frequency == 12)
+        #expect(player.liveTones.left == 200 && abs(player.liveTones.right - 212) < 0.01)
+        #expect(player.liveExtraTones[0].left == 300 && abs(player.liveExtraTones[0].right - 288) < 0.01)
+        #expect(player.liveExtraTones[1] == pair(500, 530))
+        #expect(player.settings == settings, "The selectors don't change")
+        let title = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] as? String
+        #expect(title == "6 + 10 + 30 Hz", "The lock screen keeps the chosen beats")
+        player.settings.secondPair = player.settings.secondPair.switched(on: false)
+        player.settings.thirdPair = player.settings.thirdPair.switched(on: false)
+        #expect(favorites.match(for: player.settings.sound) == favorite)
+
+        player.pause()
+        #expect(try await readings(for: 1.2) == [12], "It holds while paused")
+        #expect(player.isTimerRunning)
+        player.resetTimer()
+        #expect(player.beat.frequency == 6 && !player.isTimerRunning)
+        #expect(try await readings(for: 0.5) == [6])
+        player.play()
+        #expect(try await readings(for: 1) == [12])
+        player.pause()
+    }
+
+    private func pair(_ left: Double, _ right: Double) -> TonePair { TonePair(left: left, right: right) }
+
+    /// Starts a session with a slide of only 10 seconds, and waits for its middle.
+    private func playToTheMiddleOfASlide() async throws {
+        try await expectAudio(timer: 40) { player.play() }
+        try #require(await eventually { (8.5...9.5).contains(player.beat.frequency) })
+    }
+
+    @Test func anotherTimerNeverFlashesTheChosenBeat() async throws {
+        turnOnEaseIn()
+        try await playToTheMiddleOfASlide()
+        let before = player.beat.frequency
+        player.settings.timerMinutes = 20
+        // The next few milliseconds of the glide may have been played by now.
+        #expect(abs(player.beat.frequency - before) < 0.5, "The tones being heard have hardly moved yet")
+        let up = try await readings(for: 2)
+        #expect(up == up.sorted() && up.last == 12, "It only rises: \(up)")
+
+        player.settings.timerMinutes = 0
+        #expect(player.beat.frequency > 11.5)
+        let down = try await readings(for: 2)
+        #expect(down == down.sorted(by: >) && down.last == 6, "It only falls: \(down)")
+        #expect(down.count > 3, "It glides")
+        player.pause()
+    }
+
+    /// The same at the other end of a session, with and without an ease-in to glide to.
+    @Test(arguments: [false, true])
+    func restartingDuringAWakeRampNeverFlashesTheChosenBeat(easesIn: Bool) async throws {
+        player.settings.timerMinutes = 10
+        player.settings.ending = .wake
+        // The second half of the ramp.
+        try await expectAudio(timer: 60) { player.play() }
+        try #require(await eventually { player.beat.frequency > 13 })
+        let before = player.beat.frequency
+        var settings = player.settings
+        settings.easesIn = easesIn
+        settings.timerMinutes = 20
+        player.settings = settings
+        let readings = try await readings(for: 2)
+        #expect(abs(readings[0] - before) < 0.7)
+        // A flash would be a drop of 7 Hz or more. The glide takes 1.5 seconds,
+        // and the screen follows it five times a second.
+        #expect(zip(readings, readings.dropFirst()).allSatisfy { $0 - $1 < 3 }, "\(readings)")
+        // The way down from 16 Hz is steeper than the way up to 12, so it dips a little on the way.
+        #expect(readings.min()! > (easesIn ? 10 : 5.9) && readings.last == (easesIn ? 12 : 6), "\(readings)")
+        player.pause()
+    }
+
+    /// The last report from before a pause must not come back when playing starts again.
+    @Test func playingAgainNeverFlashesAnOldPoint() async throws {
+        turnOnEaseIn()
+        try await playToTheMiddleOfASlide()
+        player.pause()
+        try await Task.sleep(for: .seconds(1))
+        let paused = player.beat.frequency
+        #expect((8...9.5).contains(paused))
+        player.settings.easesIn = false
+        #expect(player.beat.frequency == 6)
+        player.play()
+        #expect(try await readings(for: 1) == [6])
+
+        player.pause()
+        try await Task.sleep(for: .seconds(1))
+        player.settings.easesIn = true
+        let resumed = player.beat.frequency
+        #expect(resumed < paused && resumed > 7, "One second further on")
+        player.play()
+        let further = try await readings(for: 1)
+        #expect(further.first == resumed && further == further.sorted(by: >) && further.last! > 6.2, "\(further)")
+
+        player.pause()
+        try await Task.sleep(for: .seconds(1))
+        player.resetTimer()
+        #expect(player.beat.frequency == 6)
+        player.play()
+        #expect(try await readings(for: 1) == [12])
+        player.pause()
+    }
+
+    @Test func theEaseInSwitchRestartsNothing() async throws {
+        turnOnEaseIn()
+        try await expectAudio(timer: 600) { player.play() }
+        #expect(try await eventually { player.secondsRemaining == 599 })
+        let timerNumber = player.controls.timer.number
+        let command = player.controls.command
+        for (easesIn, beat) in [(false, 6.0), (true, 12)] {
+            let before = player.controls.timeRemaining
+            player.settings.easesIn = easesIn
+            #expect(player.controls.targets(for: command).easesIn == easesIn)
+            #expect(try await eventually(within: 3) { player.beat.frequency == beat })
+            #expect(player.controls.timeRemaining < before - 0.5, "The timer carried on")
+            #expect(player.controls.timer.number == timerNumber && player.controls.command == command)
+        }
+        #expect(player.isPlaying && player.errorMessage == nil)
+        player.pause()
+        try await Task.sleep(for: .seconds(1))
+        let paused = player.controls.timeRemaining
+        player.settings.easesIn = false
+        #expect(player.beat.frequency == 6 && !player.isPlaying && player.isTimerRunning)
+        #expect(player.controls.timeRemaining == paused && player.controls.timer.number == timerNumber)
+    }
+
+    @Test func aSessionEndsAtTheChosenBeatAndTheNextOneEasesIn() async throws {
+        turnOnEaseIn()
+        try await expectAudio(timer: 2) { player.play() }
+        #expect(try await eventually(within: 5) { !player.isPlaying })
+        #expect(player.secondsRemaining == 600 && player.beat.frequency == 6)
+        #expect(try await readings(for: 0.5) == [6])
+        player.play()
+        #expect(try await readings(for: 1) == [12])
+        player.pause()
+    }
+
+    @Test func withoutATimerTheSwitchDoesNothing() async throws {
+        player.settings.easesIn = true
+        try await expectAudio { player.play() }
+        #expect(try await readings(for: 1) == [6])
+        #expect(player.controls.beatAmounts.map { $0.easeIn == 0 } == true)
         player.pause()
     }
 }

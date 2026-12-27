@@ -17,6 +17,8 @@ nonisolated struct ToneTargets: Equatable, Sendable {
     var noiseType = NoiseType.pink
     /// Only matters while the generator has a time limit.
     var ending = SessionEnding.sleep
+    /// Whether to begin at 12 Hz. Also needs a time limit.
+    var easesIn = false
     var isPlaying = false
 }
 
@@ -47,9 +49,10 @@ nonisolated struct BinauralGenerator {
     /// How long one kind of noise takes to fade into another. If the level
     /// changes at the same time, it takes this long too.
     static var noiseSwitchDuration: Double { 1 }
-    /// The least time the ending's volume or beat may take to cross its whole
-    /// range. Normal endings are far slower than this. It matters when the timer
-    /// changes partway through one, which would otherwise be a sudden jump.
+    /// The least time that the ending's volume, or the beat in an ending or an
+    /// ease-in, may take to cross its whole range. They're normally far slower than
+    /// this. It matters when the timer or the ease-in switch changes partway
+    /// through one, which would otherwise be a sudden jump.
     static var sessionGlideDuration: Double { 1.5 }
     /// Each ear's starting point for its random numbers. Changing these would
     /// change how pink noise sounds in favorites that are already saved.
@@ -57,8 +60,12 @@ nonisolated struct BinauralGenerator {
 
     /// Seconds of playing left. Infinite when there's no timer.
     var timeRemaining = Double.infinity
+    /// Seconds of playing in the whole session. Infinite when there's no timer.
+    var sessionLength = Double.infinity
     /// How far the tones have moved toward the Wake beat, from 0 to 1.
     var wakeAmount: Double { wakeGlide.value }
+    /// How far the tones are from the settings toward 12 Hz, from 1 to 0.
+    var easeInAmount: Double { easeInGlide.value }
 
     private var left: Ear
     private var right: Ear
@@ -76,6 +83,7 @@ nonisolated struct BinauralGenerator {
     private let fadeOutStep: Double
     private var sessionGain: RateLimited
     private var wakeGlide: RateLimited
+    private var easeInGlide: RateLimited
     private let sampleDuration: Double
 
     /// True once a fade-out or a timed session has finished and nothing is audible.
@@ -99,6 +107,7 @@ nonisolated struct BinauralGenerator {
         fadeOutStep = 1 / (Self.fadeOutDuration * sampleRate)
         sessionGain = RateLimited(1, fullRangeDuration: Self.sessionGlideDuration, sampleRate: sampleRate)
         wakeGlide = RateLimited(0, fullRangeDuration: Self.sessionGlideDuration, sampleRate: sampleRate)
+        easeInGlide = wakeGlide
         sampleDuration = 1 / sampleRate
     }
 
@@ -129,6 +138,7 @@ nonisolated struct BinauralGenerator {
             surfClock.stop()
             sessionGain.jump(to: targets.ending.gain(remaining: timeRemaining))
             wakeGlide.jump(to: targets.ending.wakeAmount(remaining: timeRemaining))
+            easeInGlide.jump(to: easeInTarget(targets))
         } else {
             Self.tune(&left.first, &right.first, to: targets.tones, isAudible: true)
             Self.tune(&left.second, &right.second, to: targets.secondPair, isAudible: pairMix.second.weight > 0)
@@ -153,6 +163,7 @@ nonisolated struct BinauralGenerator {
             if targets.isPlaying { timeRemaining = max(0, timeRemaining - sampleDuration) }
             sessionGain.move(toward: targets.ending.gain(remaining: timeRemaining))
             wakeGlide.move(toward: targets.ending.wakeAmount(remaining: timeRemaining))
+            easeInGlide.move(toward: easeInTarget(targets))
 
             pairMix.move(second: isSecondOn, third: isThirdOn)
             let tones = pairMix.levels
@@ -164,13 +175,20 @@ nonisolated struct BinauralGenerator {
                      isAudible: level > 0 && noiseMix.oceanSwells.gain > 0)
             Self.run(&surfClock, &left.noise.oceanSurf, &right.noise.oceanSurf,
                      isAudible: level > 0 && noiseMix.oceanSurf.gain > 0)
-            leftOutput[frame] = Float(gain * left.next(tones, noiseLevel: level, noiseMix, wakeAmount: wakeGlide.value))
-            rightOutput[frame] = Float(gain * right.next(tones, noiseLevel: level, noiseMix, wakeAmount: wakeGlide.value))
+            let shift = BeatShift(wakeAmount: wakeGlide.value, easeInAmount: easeInGlide.value)
+            leftOutput[frame] = Float(gain * left.next(tones, noiseLevel: level, noiseMix, shift))
+            rightOutput[frame] = Float(gain * right.next(tones, noiseLevel: level, noiseMix, shift))
             frame += 1
         }
 
         // The timer ran out and its fade has finished.
         if timeRemaining == 0, sessionGain.value == 0 { fade = 0 }
+    }
+
+    /// Where the ease-in should be now. Pausing needs no extra work, because the
+    /// time remaining stands still.
+    private func easeInTarget(_ targets: ToneTargets) -> Double {
+        targets.easesIn ? EaseIn.amount(sessionLength: sessionLength, remaining: timeRemaining) : 0
     }
 
     /// Sends both ears' tones of one pair to new frequencies: gliding if the pair
@@ -179,12 +197,13 @@ nonisolated struct BinauralGenerator {
     private static func tune(_ left: inout Tone, _ right: inout Tone, to pair: TonePair?, isAudible: Bool) {
         guard let pair else { return }
         let wakePair = pair.atWake
+        let easeInPair = pair.atEaseIn
         if isAudible {
-            left.glide(to: pair.left, wakeFrequency: wakePair.left)
-            right.glide(to: pair.right, wakeFrequency: wakePair.right)
+            left.glide(to: pair.left, wakeFrequency: wakePair.left, easeInFrequency: easeInPair.left)
+            right.glide(to: pair.right, wakeFrequency: wakePair.right, easeInFrequency: easeInPair.right)
         } else {
-            left.jump(to: pair.left, wakeFrequency: wakePair.left)
-            right.jump(to: pair.right, wakeFrequency: wakePair.right)
+            left.jump(to: pair.left, wakeFrequency: wakePair.left, easeInFrequency: easeInPair.left)
+            right.jump(to: pair.right, wakeFrequency: wakePair.right, easeInFrequency: easeInPair.right)
         }
     }
 
@@ -215,6 +234,16 @@ nonisolated struct BinauralGenerator {
     }
 }
 
+/// How far every tone has moved away from its setting. Each amount is from 0 to 1.
+///
+/// Both can be above 0 for a moment, if the timer restarts during a Wake ramp.
+/// They then move at the same speed in opposite directions, so together they
+/// never pass 1, and no tone can leave the allowed range.
+private nonisolated struct BeatShift {
+    let wakeAmount: Double
+    let easeInAmount: Double
+}
+
 /// One ear's tones and noise. The ears share no signal, only control values.
 private nonisolated struct Ear {
     /// The tone from the pair on the main screen.
@@ -233,10 +262,10 @@ private nonisolated struct Ear {
     }
 
     /// Tones from pairs that are off aren't generated.
-    mutating func next(_ levels: PairMix.Levels, noiseLevel: Double, _ mix: NoiseMix, wakeAmount: Double) -> Double {
-        var tones = first.next(wakeAmount: wakeAmount) * levels.first
-        if levels.second > 0 { tones += second.next(wakeAmount: wakeAmount) * levels.second }
-        if levels.third > 0 { tones += third.next(wakeAmount: wakeAmount) * levels.third }
+    mutating func next(_ levels: PairMix.Levels, noiseLevel: Double, _ mix: NoiseMix, _ shift: BeatShift) -> Double {
+        var tones = first.next(shift) * levels.first
+        if levels.second > 0 { tones += second.next(shift) * levels.second }
+        if levels.third > 0 { tones += third.next(shift) * levels.third }
 
         guard noiseLevel > 0 else { return tones }
         let cap = BinauralGenerator.noiseCap
@@ -249,6 +278,8 @@ private nonisolated struct Tone {
     private var frequency: LinearRamp
     /// Where the Wake ending takes this tone.
     private var wakeFrequency: LinearRamp
+    /// Where an ease-in starts this tone.
+    private var easeInFrequency: LinearRamp
     /// Position within the current cycle, from 0 to 1. Advancing it a little per
     /// sample keeps the wave unbroken when the frequency changes. Working it out
     /// from elapsed time instead would jump to a different point in the wave.
@@ -262,24 +293,33 @@ private nonisolated struct Tone {
             sampleRate: sampleRate
         )
         wakeFrequency = self.frequency
+        easeInFrequency = self.frequency
         sampleDuration = 1 / sampleRate
     }
 
-    mutating func jump(to newFrequency: Double, wakeFrequency newWakeFrequency: Double) {
+    mutating func jump(
+        to newFrequency: Double, wakeFrequency newWakeFrequency: Double, easeInFrequency newEaseInFrequency: Double
+    ) {
         frequency.jump(to: newFrequency)
         wakeFrequency.jump(to: newWakeFrequency)
+        easeInFrequency.jump(to: newEaseInFrequency)
     }
 
-    mutating func glide(to newFrequency: Double, wakeFrequency newWakeFrequency: Double) {
+    mutating func glide(
+        to newFrequency: Double, wakeFrequency newWakeFrequency: Double, easeInFrequency newEaseInFrequency: Double
+    ) {
         frequency.glide(to: newFrequency)
         wakeFrequency.glide(to: newWakeFrequency)
+        easeInFrequency.glide(to: newEaseInFrequency)
     }
 
     /// From -1 to 1.
-    mutating func next(wakeAmount: Double) -> Double {
+    mutating func next(_ shift: BeatShift) -> Double {
         let height = sin(2 * .pi * phase)
         let chosen = frequency.next()
-        let current = chosen + (wakeFrequency.next() - chosen) * wakeAmount
+        // An amount of 0 adds exactly 0.
+        let current = chosen + (wakeFrequency.next() - chosen) * shift.wakeAmount
+            + (easeInFrequency.next() - chosen) * shift.easeInAmount
         phase += current * sampleDuration
         if phase >= 1 { phase -= 1 }
         return height

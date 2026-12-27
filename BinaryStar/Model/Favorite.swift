@@ -111,7 +111,7 @@ nonisolated extension TonePair {
 }
 
 nonisolated extension Settings {
-    /// Leaves the timer and its ending alone, and also the noise type at 0%.
+    /// Leaves the timer, its ending, and the ease-in alone, and also the noise type at 0%.
     ///
     /// Extra pairs go into the second and then the third pair. One that isn't
     /// needed is switched off, but keeps its frequencies.
