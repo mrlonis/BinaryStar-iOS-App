@@ -14,6 +14,7 @@ Open only the rows a change needs. Search with `grep` for an existing helper bef
 | Extra pairs (Layers), clashes | `Model/ExtraPair`, `Audio/PairMix`, `Views/Layers*` | `ExtraPairTests`, `PairTests`, `LayersButtonTests` |
 | Sleep, Wake | `Model/SessionEnding` | `SessionEndingTests` |
 | Ease-in | `Model/EaseIn` | `EaseInTests`, `EaseInAudioTests` |
+| Start and end bells | `Audio/Bell`, `Audio/BinauralGenerator`, `Model/BellSound`, `Player`, `Views/TimerControl` | `BellTests`, `PlayerTests` |
 | App to audio thread | `Audio/ToneControls`, `Audio/ToneRenderer` | `NoiseSwitchTests`, `PairTests`, `AudioEngineTests` |
 | Engine, session, headphones | `Audio/AudioEngineHost`, `Audio/AudioSessionEvents`, `Model/OutputHint` | `AudioEngineTests` |
 | Playback state, lock screen | `Player`, `NowPlaying` | `PlayerTests` |

@@ -21,11 +21,15 @@ nonisolated struct ToneTargets: Equatable, Sendable {
     var ending = SessionEnding.sleep
     /// Whether to begin at 12 Hz. Also needs a time limit.
     var easesIn = false
+    /// The bells need a time limit too. All three are only read when a bell is struck.
+    var startsWithBell = false
+    var endsWithBell = false
+    var bellSound = BellSound.singingBowl
     var isPlaying = false
 }
 
-/// Fills plain buffers with up to three tones per ear plus noise, and runs the
-/// session timer by counting the samples it plays.
+/// Fills plain buffers with up to three tones per ear plus noise, runs the session
+/// timer by counting the samples it plays, and rings a bell at its start and end.
 ///
 /// Knows nothing about `AVAudioEngine`, so tests can render from it directly.
 /// `render` runs on the real-time audio thread: it must not lock, allocate, log,
@@ -59,6 +63,14 @@ nonisolated struct BinauralGenerator {
     /// this. It matters when the timer or the ease-in switch changes partway
     /// through one, which would otherwise be a sudden jump.
     static var sessionGlideDuration: Double { 1.5 }
+    /// How long the start bell rings alone, and how long everything else then takes
+    /// to rise.
+    static var startBellSoloDuration: Double { 2 }
+    static var startBellRiseDuration: Double { 6 }
+    /// A session that has played for less than this still gets its start bell.
+    /// Connecting headphones can make the app rebuild its engine right after play,
+    /// and the bell would otherwise be lost.
+    static var startBellDeadline: Double { 1 }
     /// Each ear's starting point for its random numbers. Changing these would
     /// change how pink noise sounds in favorites that are already saved.
     static var noiseSeeds: (left: UInt64, right: UInt64) { (0x9E37_79B9_7F4A_7C15, 0xD1B5_4A32_D192_ED03) }
@@ -90,6 +102,15 @@ nonisolated struct BinauralGenerator {
     private var sessionGain: RateLimited
     private var wakeGlide: RateLimited
     private var easeInGlide: RateLimited
+    private var bell: Bell
+    /// Whether the end bell has been struck in this countdown.
+    private var hasStruckEndBell = false
+    /// How far the tones and noise have risen after a start bell, from 0 to 1. They
+    /// wait by this and not by `fade`, because a `fade` of 0 would end the session.
+    private var rise = 1.0
+    private let riseStep: Double
+    /// Samples until the rise begins.
+    private var riseDelay = 0
     private let sampleDuration: Double
 
     /// True once a fade-out or a timed session has finished and nothing is audible.
@@ -115,6 +136,8 @@ nonisolated struct BinauralGenerator {
         sessionGain = RateLimited(1, fullRangeDuration: Self.sessionGlideDuration, sampleRate: sampleRate)
         wakeGlide = RateLimited(0, fullRangeDuration: Self.sessionGlideDuration, sampleRate: sampleRate)
         easeInGlide = wakeGlide
+        bell = Bell(sampleRate: sampleRate)
+        riseStep = 1 / (Self.startBellRiseDuration * sampleRate)
         sampleDuration = 1 / sampleRate
     }
 
@@ -147,6 +170,19 @@ nonisolated struct BinauralGenerator {
             sessionGain.jump(to: targets.ending.gain(remaining: timeRemaining))
             wakeGlide.jump(to: targets.ending.wakeAmount(remaining: timeRemaining))
             easeInGlide.jump(to: easeInTarget(targets))
+            // The rest of a bell that a pause cut off doesn't come back.
+            bell.stop()
+            hasStruckEndBell = false
+            rise = 1
+            riseDelay = 0
+            // Without a time limit, this is infinity minus infinity, which isn't
+            // less than anything.
+            if targets.startsWithBell, sessionLength - timeRemaining < Self.startBellDeadline {
+                bell.strike(targets.bellSound)
+                fade = 1
+                rise = 0
+                riseDelay = Int((Self.startBellSoloDuration / sampleDuration).rounded())
+            }
         } else {
             Self.tune(&left.first, &right.first, to: targets.tones, isAudible: true)
             Self.tune(&left.second, &right.second, to: targets.secondPair, isAudible: pairMix.second.weight > 0)
@@ -164,6 +200,12 @@ nonisolated struct BinauralGenerator {
             }
         }
         noiseType = targets.noiseType
+        if hasStruckEndBell, timeRemaining > 0 {
+            // The timer has restarted, so the sound comes back. With all of the bell
+            // as well, it could be too loud and distort.
+            bell.release()
+            hasStruckEndBell = false
+        }
 
         var frame = 0
         while frame < frameCount {
@@ -178,7 +220,11 @@ nonisolated struct BinauralGenerator {
             toneVolume.move(toward: targets.toneVolume)
             let volume = toneVolume.value
 
-            let gain = sCurve(fade) * sessionGain.value
+            if riseDelay > 0 { riseDelay -= 1 } else if rise < 1 { rise = min(1, rise + riseStep) }
+
+            let fadeGain = sCurve(fade)
+            // A finished rise is exactly 1, which changes nothing at all.
+            let gain = fadeGain * sessionGain.value * sCurve(rise)
             let level = noiseLevel.next()
             if level > 0 { noiseMix.move(toward: targets.noiseType) }
             Self.run(&swellsClock, &left.noise.oceanSwells, &right.noise.oceanSwells,
@@ -186,13 +232,27 @@ nonisolated struct BinauralGenerator {
             Self.run(&surfClock, &left.noise.oceanSurf, &right.noise.oceanSurf,
                      isAudible: level > 0 && noiseMix.oceanSurf.gain > 0)
             let shift = BeatShift(wakeAmount: wakeGlide.value, easeInAmount: easeInGlide.value)
-            leftOutput[frame] = Float(gain * left.next(tones, volume: volume, noiseLevel: level, noiseMix, shift))
-            rightOutput[frame] = Float(gain * right.next(tones, volume: volume, noiseLevel: level, noiseMix, shift))
+            // As loud as the louder of the two, so that it never startles anyone who
+            // has turned them down. The timer's fade doesn't apply to it.
+            let ring = bell.isRinging ? fadeGain * max(volume, level) * bell.next() : 0
+            leftOutput[frame] = Float(gain * left.next(tones, volume: volume, noiseLevel: level, noiseMix, shift) + ring)
+            rightOutput[frame] = Float(gain * right.next(tones, volume: volume, noiseLevel: level, noiseMix, shift) + ring)
             frame += 1
         }
 
-        // The timer ran out and its fade has finished.
-        if timeRemaining == 0, sessionGain.value == 0 { fade = 0 }
+        // The timer ran out and its fade has finished. The end bell is all that's
+        // left, and the session goes on until it has died away.
+        if timeRemaining == 0, sessionGain.value == 0, !bell.isRinging {
+            if targets.isPlaying, targets.endsWithBell, !hasStruckEndBell {
+                bell.strike(targets.bellSound)
+                hasStruckEndBell = true
+                // Playing again just before the end could leave a fade-in unfinished,
+                // which would blur the strike. Nothing can be heard at this moment.
+                fade = 1
+            } else {
+                fade = 0
+            }
+        }
     }
 
     /// Where the ease-in should be now. Pausing needs no extra work, because the
@@ -254,7 +314,8 @@ private nonisolated struct BeatShift {
     let easeInAmount: Double
 }
 
-/// One ear's tones and noise. The ears share no signal, only control values.
+/// One ear's tones and noise. The ears share only control values here, so their
+/// tones never mix. The bell, added later, is the one signal that both of them get.
 private nonisolated struct Ear {
     /// The tone from the pair on the main screen.
     var first: Tone

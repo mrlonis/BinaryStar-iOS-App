@@ -15,7 +15,7 @@ final class Player {
             guard settings != oldValue else { return }
             controls.apply(settings)
             if settings.timerMinutes != oldValue.timerMinutes {
-                controls.restartTimer(length: settings.sessionLength)
+                restartTimer()
             }
             settings.save(to: defaults)
             refreshProgress()
@@ -98,17 +98,24 @@ final class Player {
         resumesAfterInterruption = false
         guard isPlaying else { return }
         isPlaying = false
-        controls.send(.stop)
+        let command = controls.send(.stop)
         progressTask?.cancel()
         updateNowPlaying()
         Task {
             await engine.stopAfterFade()
-            refreshProgress()
+            // Unless play was pressed since. Losing headphones cuts the fade short.
+            let isStillPaused = controls.command == command || controls.command.action == .cut
+            if isStillPaused, isTimeUp {
+                // The end bell was all that was left, so there's nothing to go back to.
+                finishSession()
+            } else {
+                refreshProgress()
+            }
         }
     }
 
     func resetTimer() {
-        controls.restartTimer(length: settings.sessionLength)
+        restartTimer()
         refreshProgress()
         updateNowPlaying()
     }
@@ -120,8 +127,9 @@ final class Player {
             // Playing again before a fade-out is over carries on with what's still
             // being heard. Otherwise an ease-in begins at 12 Hz, and the screen
             // goes there right away.
-            let last = controls.command
-            let isFadingOut = last.action == .stop && !controls.isSilent(after: last)
+            let isFadingOut = isFadingOut
+            // The end bell was paused and has just gone silent, so this is a new session.
+            if isTimeUp, !isFadingOut { restartTimer() }
             beatAmounts = isFadingOut ? controls.beatAmounts ?? beatAmounts : startingAmounts
         }
         isPlaying = true
@@ -145,8 +153,18 @@ final class Player {
         }
     }
 
+    /// Whether a pause is still fading out.
+    private var isFadingOut: Bool {
+        let last = controls.command
+        return last.action == .stop && !controls.isSilent(after: last)
+    }
+
     /// For when the sound has already stopped or must not continue.
     private func stopImmediately() {
+        if isTimeUp {
+            finishSession()
+            return
+        }
         isPlaying = false
         controls.send(.cut)
         progressTask?.cancel()
@@ -156,6 +174,16 @@ final class Player {
     }
 
     // MARK: - Timer
+
+    /// Whether the countdown is over. The end bell may still be ringing.
+    private var isTimeUp: Bool { controls.timeRemaining == 0 }
+
+    private func restartTimer() {
+        // While a paused end bell fades out, this would bring the tones back.
+        // `finishSession` does it once the fade is over.
+        if isTimeUp, isFadingOut { return }
+        controls.restartTimer(length: settings.sessionLength)
+    }
 
     /// The audio thread runs the timer. This only copies its progress to the
     /// screen, and tidies up after the sound has ended by itself.
@@ -176,6 +204,8 @@ final class Player {
 
     private func finishSession() {
         isPlaying = false
+        resumesAfterInterruption = false
+        progressTask?.cancel()
         controls.send(.cut)
         controls.restartTimer(length: settings.sessionLength)
         refreshProgress()
@@ -256,8 +286,9 @@ final class Player {
         switch event {
         case .interruptionBegan:
             guard isPlaying else { return }
-            stopImmediately()
+            // Set first, because it won't resume if this finishes the session.
             resumesAfterInterruption = true
+            stopImmediately()
 
         case .interruptionEnded(let shouldResume):
             guard resumesAfterInterruption else { return }

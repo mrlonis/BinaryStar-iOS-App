@@ -38,6 +38,11 @@ nonisolated struct Settings: Equatable, Sendable {
     /// Whether timed sessions begin with an ease-in. Kept while the timer is off,
     /// when it does nothing.
     var easesIn = false
+    /// Whether timed sessions begin and end with a bell, and which one. Kept while
+    /// the timer is off, when they do nothing.
+    var startsWithBell = false
+    var endsWithBell = false
+    var bellSound = BellSound.singingBowl
 
     /// The top is the most there is, so the tones can't be turned up until they clip.
     static let toneVolumeRange = 0.1...1.0
@@ -86,6 +91,9 @@ nonisolated extension Settings {
         static let customTimerMinutes = "customTimerMinutes"
         static let ending = "timerEnding"
         static let easesIn = "easesIn"
+        static let startsWithBell = "startsWithBell"
+        static let endsWithBell = "endsWithBell"
+        static let bellSound = "bellSound"
         static let secondPair = PairKeys(isOn: "secondPairIsOn", left: "secondPairLeft", right: "secondPairRight")
         static let thirdPair = PairKeys(isOn: "thirdPairIsOn", left: "thirdPairLeft", right: "thirdPairRight")
     }
@@ -119,6 +127,9 @@ nonisolated extension Settings {
         timerMinutes = defaults.integer(forKey: Key.timerMinutes)
         ending = SessionEnding(rawValue: UInt8(clamping: defaults.integer(forKey: Key.ending))) ?? .sleep
         easesIn = defaults.bool(forKey: Key.easesIn)
+        startsWithBell = defaults.bool(forKey: Key.startsWithBell)
+        endsWithBell = defaults.bool(forKey: Key.endsWithBell)
+        bellSound = BellSound(rawValue: UInt8(clamping: defaults.integer(forKey: Key.bellSound))) ?? .singingBowl
     }
 
     func save(to defaults: UserDefaults) {
@@ -133,6 +144,9 @@ nonisolated extension Settings {
         defaults.set(customTimerMinutes, forKey: Key.customTimerMinutes)
         defaults.set(Int(ending.rawValue), forKey: Key.ending)
         defaults.set(easesIn, forKey: Key.easesIn)
+        defaults.set(startsWithBell, forKey: Key.startsWithBell)
+        defaults.set(endsWithBell, forKey: Key.endsWithBell)
+        defaults.set(Int(bellSound.rawValue), forKey: Key.bellSound)
     }
 
     /// Off and never set, unless both frequencies are there.

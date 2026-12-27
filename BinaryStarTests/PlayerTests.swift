@@ -471,4 +471,96 @@ struct PlayerTests {
         #expect(player.controls.beatAmounts.map { $0.easeIn == 0 } == true)
         player.pause()
     }
+
+    // MARK: - Bells
+
+    /// Plays the last 2 seconds of a 10-minute session, and on into the end bell.
+    private func playToTheEndBell() async throws {
+        player.settings.timerMinutes = 10
+        player.settings.endsWithBell = true
+        try await expectAudio(timer: 2) { player.play() }
+        try #require(await eventually(within: 5) { player.secondsRemaining == 0 })
+        // Only for the next session. A start bell lasts longer than these 2 seconds.
+        player.settings.startsWithBell = true
+        try await Task.sleep(for: .seconds(1))
+        #expect(player.isPlaying && player.isTimerRunning && player.secondsRemaining == 0)
+    }
+
+    /// The session is over, and playing again starts a full one.
+    private func expectAFullNewSession() async throws {
+        #expect(!player.isPlaying && player.secondsRemaining == 600 && !player.isTimerRunning)
+        #expect(player.controls.timer.length == 600)
+        player.play()
+        try #require(await eventually { player.controls.hasProgress })
+        #expect(player.controls.timeRemaining > 595)
+        #expect(try await eventually(within: 3) { player.secondsRemaining == 599 }, "The countdown includes the start bell")
+        #expect(player.isPlaying && player.errorMessage == nil)
+        player.pause()
+    }
+
+    @Test func theSessionGoesOnUntilTheEndBellIsOver() async throws {
+        try await playToTheEndBell()
+        try await Task.sleep(for: .seconds(9))
+        #expect(player.isPlaying && player.secondsRemaining == 0)
+        #expect(try await eventually(within: 4) { !player.isPlaying })
+        try await expectAFullNewSession()
+    }
+
+    @Test func pausingTheEndBellFinishesTheSession() async throws {
+        try await playToTheEndBell()
+        player.pause()
+        let timerNumber = player.controls.timer.number
+        #expect(!player.isPlaying)
+        // Neither of these may bring the tones back during the fade.
+        player.resetTimer()
+        player.settings.timerMinutes = 20
+        player.settings.timerMinutes = 10
+        #expect(player.controls.timer.number == timerNumber && player.controls.timeRemaining == 0)
+        #expect(try await eventually(within: 3) { player.secondsRemaining == 600 })
+        try await expectAFullNewSession()
+    }
+
+    @Test func playingAgainWhileThePausedEndBellFadesCarriesOn() async throws {
+        try await playToTheEndBell()
+        player.pause()
+        player.play()
+        try await Task.sleep(for: .seconds(2))
+        #expect(player.isPlaying && player.secondsRemaining == 0)
+        // Once it's silent, playing starts a new session, even before the old one is tidied up.
+        player.pause()
+        let stop = player.controls.command
+        try #require(await eventually(within: 3) { player.controls.isSilent(after: stop) })
+        player.play()
+        try #require(await eventually { player.controls.hasProgress })
+        try await Task.sleep(for: .seconds(1))
+        #expect(player.isPlaying && player.controls.timeRemaining > 595)
+        player.pause()
+    }
+
+    @Test(arguments: [AudioSessionEvent.interruptionBegan, .outputChanged(mustPause: true)])
+    func losingTheAudioDuringTheEndBellFinishesTheSession(event: AudioSessionEvent) async throws {
+        try await playToTheEndBell()
+        player.handle(event)
+        #expect(!player.isPlaying && player.secondsRemaining == 600)
+        player.handle(.interruptionEnded(shouldResume: true))
+        try await Task.sleep(for: .milliseconds(500))
+        try await expectAFullNewSession()
+    }
+
+    /// Unplugged headphones cut the sound even when it's already fading out.
+    @Test func losingHeadphonesWhileThePausedEndBellFades() async throws {
+        try await playToTheEndBell()
+        player.pause()
+        player.controls.send(.cut)
+        player.handle(.outputChanged(mustPause: true))
+        #expect(try await eventually(within: 3) { player.secondsRemaining == 600 })
+        try await expectAFullNewSession()
+    }
+
+    @Test func aNewEngineDuringTheEndBellFinishesTheSession() async throws {
+        try await playToTheEndBell()
+        player.handle(.mediaServicesReset)
+        #expect(try await eventually(within: 3) { !player.isPlaying })
+        try await expectAFullNewSession()
+    }
 }

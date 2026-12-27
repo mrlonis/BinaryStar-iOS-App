@@ -110,7 +110,9 @@ struct BinaryStarUITests {
 
     /// Launch arguments override saved settings, so every test starts the same.
     private func launch(
-        timerMinutes: Int = 0, wake: Bool = false, easesIn: Bool = false, toneVolume: Double = 1, noise: Noise = .pink,
+        timerMinutes: Int = 0, wake: Bool = false, easesIn: Bool = false,
+        startsWithBell: Bool = false, endsWithBell: Bool = false, bellSound: Int = 0,
+        toneVolume: Double = 1, noise: Noise = .pink,
         noiseLevel: Double = 0.2, first: (Double, Double) = (200, 206), extraPairs: [(Double, Double)] = [],
         favorites: [SavedFavorite] = [], _ extraArguments: [String] = []
     ) async throws {
@@ -125,6 +127,7 @@ struct BinaryStarUITests {
             "-leftFrequency", "\(first.0)", "-rightFrequency", "\(first.1)", "-toneVolume", "\(toneVolume)",
             "-noiseLevel", "\(noiseLevel)", "-noiseType", "\(noise.rawValue)",
             "-timerMinutes", "\(timerMinutes)", "-customTimerMinutes", "0", "-timerEnding", wake ? "1" : "0", "-easesIn", easesIn ? "YES" : "NO",
+            "-startsWithBell", startsWithBell ? "YES" : "NO", "-endsWithBell", endsWithBell ? "YES" : "NO", "-bellSound", "\(bellSound)",
             "-favorites", try SavedFavorite.launchArgument(for: favorites),
         ] + pairArguments + extraArguments
         app.launch()
@@ -408,6 +411,73 @@ struct BinaryStarUITests {
         #expect(app.buttons["playButton"].label == "Play", "Nothing starts playing")
     }
 
+    // Only the open menu has these.
+    private var startBellSwitch: XCUIElement { app.buttons["Start bell"] }
+    private var endBellSwitch: XCUIElement { app.buttons["End bell"] }
+    private var bellSoundMenu: XCUIElement { app.buttons["Bell sound"] }
+
+    /// Scrolls the open menu, where it's taller than the screen.
+    private func revealInTimerMenu(_ item: XCUIElement) async throws {
+        for _ in 0..<8 where !(item.exists && item.isHittable) {
+            app.swipeUp()
+            _ = try await eventually(within: 1) { item.exists && item.isHittable }
+        }
+        try #require(item.exists && item.isHittable)
+        try await waitUntilStill(item)
+    }
+
+    @Test func choosingBellsFromTheTimerMenu() async throws {
+        let bells: [XCUIElement] = [startBellSwitch, endBellSwitch, bellSoundMenu]
+        try await launch()
+        try await openTimerMenu()
+        try await revealInTimerMenu(bellSoundMenu)
+        #expect(startBellSwitch.label == "Start bell" && endBellSwitch.label == "End bell")
+        #expect(bellSoundMenu.label.hasPrefix("Bell sound"))
+        #expect(bells.allSatisfy { !$0.isEnabled && !$0.isSelected }, "Dimmed without a timer")
+        let order = [easeInSwitch] + bells
+        #expect(order.map(\.frame.minY) == order.map(\.frame.minY).sorted(), "They're in order")
+        try await tapInTimerMenu(tenMinutes)
+
+        for bell in [startBellSwitch, endBellSwitch] {
+            try await openTimerMenu()
+            try await revealInTimerMenu(bell)
+            #expect(bell.isEnabled && !bell.isSelected)
+            try await tapInTimerMenu(bell)
+        }
+        let sounds = ["Singing bowl", "Temple bell", "Chime"].map { app.buttons[$0] }
+        /// Opens the list of sounds, and returns the names of those with a checkmark.
+        func openSounds() async throws -> [String] {
+            try await revealInTimerMenu(bellSoundMenu)
+            bellSoundMenu.tap()
+            try #require(await eventually { sounds.allSatisfy { $0.exists && $0.isHittable } })
+            try await waitUntilStill(sounds[2])
+            #expect(sounds.map(\.frame.minY) == sounds.map(\.frame.minY).sorted())
+            return sounds.filter(\.isSelected).map(\.label)
+        }
+        try await openTimerMenu()
+        #expect(try await openSounds() == ["Singing bowl"])
+        try await tapInTimerMenu(sounds[2])
+
+        try await openTimerMenu()
+        try await revealInTimerMenu(bellSoundMenu)
+        #expect(startBellSwitch.isSelected && endBellSwitch.isSelected)
+        keepScreenshot("Timer menu, bells on")
+        #expect(try await openSounds() == ["Chime"])
+        keepScreenshot("Bell sound")
+        try await tapInTimerMenu(sounds[2])
+
+        // With the timer off, they're dimmed but stay on.
+        try await openTimerMenu()
+        try await tapInTimerMenu(offChoice)
+        try await openTimerMenu()
+        try await revealInTimerMenu(bellSoundMenu)
+        #expect(bells.allSatisfy { !$0.isEnabled } && startBellSwitch.isSelected && endBellSwitch.isSelected)
+        try await tapInTimerMenu(tenMinutes)
+        try await openTimerMenu()
+        #expect(try await openSounds() == ["Chime"], "It's kept too")
+        #expect(app.buttons["playButton"].label == "Play", "Nothing starts playing")
+    }
+
     /// All of it responds to a tap, as the plain picker did.
     @Test func theTimerMenuOpensFromItsCorners() async throws {
         try await launch(timerMinutes: 10)
@@ -501,6 +571,13 @@ struct BinaryStarUITests {
         let frame = easeInSwitch.frame
         #expect(frame.minX >= 0 && frame.maxX <= app.frame.maxX && frame.maxY <= app.frame.maxY)
         #expect(frame.height > 1.4 * oneLine, "It wraps instead of being cut off")
+        // The bells are below it.
+        try await revealInTimerMenu(bellSoundMenu)
+        keepScreenshot("Timer menu, bells, largest text")
+        for bell in [startBellSwitch, endBellSwitch, bellSoundMenu] {
+            #expect(bell.isHittable && bell.frame.minX >= 0 && bell.frame.maxX <= app.frame.maxX && bell.frame.maxY <= app.frame.maxY)
+        }
+        try #require(easeInSwitch.isHittable, "Still in view")
         try await tapInTimerMenu(easeInSwitch)
         #expect(try await swipeUpUntil { explanation.exists && explanation.label.hasPrefix("Eases in from 12 Hz over 2.5 minutes.") })
     }

@@ -38,6 +38,9 @@ nonisolated final class ToneControls: Sendable {
     private let noise: Atomic<Noise>
     private let ending: Atomic<SessionEnding>
     private let easesIn: Atomic<Bool>
+    private let startsWithBell: Atomic<Bool>
+    private let endsWithBell: Atomic<Bool>
+    private let bellSound: Atomic<BellSound>
     /// The time a restarted timer counts down from. Infinite when it's off.
     private let sessionLength: Atomic<Double>
     /// Goes up with every restart, so that both sides know which countdown a
@@ -62,6 +65,9 @@ nonisolated final class ToneControls: Sendable {
         noise = Atomic(Noise(type: settings.noiseType, level: settings.noiseLevel))
         ending = Atomic(settings.ending)
         easesIn = Atomic(settings.easesIn)
+        startsWithBell = Atomic(settings.startsWithBell)
+        endsWithBell = Atomic(settings.endsWithBell)
+        bellSound = Atomic(settings.bellSound)
         sessionLength = Atomic(settings.sessionLength)
         reportedTimeRemaining = Atomic(settings.sessionLength)
     }
@@ -75,6 +81,9 @@ nonisolated final class ToneControls: Sendable {
         noise.store(Noise(type: settings.noiseType, level: settings.noiseLevel), ordering: .relaxed)
         ending.store(settings.ending, ordering: .relaxed)
         easesIn.store(settings.easesIn, ordering: .relaxed)
+        startsWithBell.store(settings.startsWithBell, ordering: .relaxed)
+        endsWithBell.store(settings.endsWithBell, ordering: .relaxed)
+        bellSound.store(settings.bellSound, ordering: .relaxed)
     }
 
     // MARK: - Timer
@@ -156,6 +165,9 @@ nonisolated final class ToneControls: Sendable {
             noiseType: noise.type,
             ending: ending.load(ordering: .relaxed),
             easesIn: easesIn.load(ordering: .relaxed),
+            startsWithBell: startsWithBell.load(ordering: .relaxed),
+            endsWithBell: endsWithBell.load(ordering: .relaxed),
+            bellSound: bellSound.load(ordering: .relaxed),
             isPlaying: command.action == .play
         )
     }
