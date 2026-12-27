@@ -94,7 +94,8 @@ struct ContentView: View {
                 TimerControl(
                     player: player,
                     minutes: $player.settings.timerMinutes,
-                    ending: $player.settings.ending
+                    ending: $player.settings.ending,
+                    easesIn: $player.settings.easesIn
                 )
 
                 if let message = player.errorMessage {
@@ -143,7 +144,8 @@ struct ContentView: View {
     }
 
     private var star: some View {
-        // The settings, not the live tones, which drift during a Wake ending.
+        // The settings, not the live tones, which drift during an ease-in and a
+        // Wake ending.
         FavoritesButton(savedName: favorites.match(for: player.settings.sound)?.name) {
             isShowingFavorites = true
         }
