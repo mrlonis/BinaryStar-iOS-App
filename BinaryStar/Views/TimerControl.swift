@@ -11,6 +11,9 @@ struct TimerControl: View {
     @Binding var minutes: Int
     @Binding var ending: SessionEnding
     @Binding var easesIn: Bool
+    @Binding var startsWithBell: Bool
+    @Binding var endsWithBell: Bool
+    @Binding var bellSound: BellSound
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -23,7 +26,14 @@ struct TimerControl: View {
             layout {
                 status
                     .frame(maxWidth: .infinity, alignment: .leading)
-                TimerMenu(minutes: $minutes, easesIn: $easesIn, choices: player.settings.timerChoices)
+                TimerMenu(
+                    minutes: $minutes,
+                    easesIn: $easesIn,
+                    startsWithBell: $startsWithBell,
+                    endsWithBell: $endsWithBell,
+                    bellSound: $bellSound,
+                    choices: player.settings.timerChoices
+                )
             }
             // Without this, the row stays too tall after going back to a smaller text size.
             .id(isStacked)
@@ -106,15 +116,18 @@ struct TimerControl: View {
     }
 }
 
-/// Chooses the timer's length, from a list or by typing, and whether a timed
-/// session eases in.
+/// Chooses the timer's length, from a list or by typing, whether a timed session
+/// eases in, and its bells.
 ///
 /// A picker in the menu style can't hold a switch, so this is a menu that holds
-/// both. While it's closed, it shows a picker like that as its label, only to look
+/// everything. While it's closed, it shows a picker like that as its label, only to look
 /// exactly like one at every text size.
 struct TimerMenu: View {
     @Binding var minutes: Int
     @Binding var easesIn: Bool
+    @Binding(projectedValue: .constant(false)) var startsWithBell: Bool
+    @Binding(projectedValue: .constant(false)) var endsWithBell: Bool
+    @Binding(projectedValue: .constant(.singingBowl)) var bellSound: BellSound
     /// The lengths to list, in minutes.
     var choices = Settings.timerOptions
 
@@ -133,9 +146,27 @@ struct TimerMenu: View {
             }
             Divider()
             Toggle("Ease in from \(Frequency.text(TonePair.easeInBeat)) Hz", isOn: $easesIn)
-                // Only a session with a length has a first part.
+                // Only a session with a length has a first part, or an end.
                 .disabled(minutes == 0)
                 .accessibilityIdentifier("Ease in")
+            Toggle("Start bell", isOn: $startsWithBell)
+                .disabled(minutes == 0)
+                .accessibilityIdentifier("Start bell")
+            Toggle("End bell", isOn: $endsWithBell)
+                .disabled(minutes == 0)
+                .accessibilityIdentifier("End bell")
+            if minutes == 0 {
+                // iOS never dims a list inside a menu, so a plain item stands in for it.
+                Button("Bell sound") {}
+                    .disabled(true)
+                    .accessibilityIdentifier("Bell sound")
+            } else {
+                Picker("Bell sound", selection: $bellSound) {
+                    ForEach(BellSound.allCases, id: \.self) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("Bell sound")
+            }
         } label: {
             Picker("Timer", selection: $minutes) {
                 ForEach(choices, id: \.self) { text(for: $0).tag($0) }

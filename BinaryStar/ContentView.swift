@@ -97,7 +97,10 @@ struct ContentView: View {
                     player: player,
                     minutes: $player.settings.timerMinutes,
                     ending: $player.settings.ending,
-                    easesIn: $player.settings.easesIn
+                    easesIn: $player.settings.easesIn,
+                    startsWithBell: $player.settings.startsWithBell,
+                    endsWithBell: $player.settings.endsWithBell,
+                    bellSound: $player.settings.bellSound
                 )
 
                 if let message = player.errorMessage {
