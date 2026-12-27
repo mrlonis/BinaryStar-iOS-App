@@ -17,6 +17,11 @@ nonisolated enum Frequency {
         return min(max(tenths, range.lowerBound), range.upperBound)
     }
 
+    /// The value in whole tenths of a Hz, for exact comparisons.
+    static func tenths(_ value: Double) -> Int {
+        Int((value * 10).rounded())
+    }
+
     // The slider is logarithmic, like pitch: each octave gets the same width.
     // On an even scale, 40 to 200 Hz would be squeezed into the first sixth.
 

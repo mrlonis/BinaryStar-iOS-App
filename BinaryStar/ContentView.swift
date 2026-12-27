@@ -132,7 +132,11 @@ struct ContentView: View {
     }
 
     private var layers: some View {
-        LayersButton(count: player.settings.extraTones.count) {
+        // The settings, as in the sheet, which shows the same warnings.
+        LayersButton(
+            count: player.settings.extraTones.count,
+            hasCloseTones: player.settings.hasAnyCloseTones
+        ) {
             isShowingLayers = true
         }
         .padding(.leading, Self.buttonMargin - Self.margin)
