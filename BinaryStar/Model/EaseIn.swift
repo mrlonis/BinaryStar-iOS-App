@@ -63,8 +63,9 @@ nonisolated extension Settings {
         guard pairs.contains(where: { $0.atEaseIn != $0 }) else {
             return "No ease-in at \(pairs.count == 1 ? "this beat" : "these beats"). \(usual)"
         }
+        // A quarter of a whole number of minutes, so two decimals are always exact.
         let length = (EaseIn.duration(sessionLength: sessionLength) / 60)
-            .formatted(.number.precision(.fractionLength(0...1)).locale(locale))
+            .formatted(.number.precision(.fractionLength(0...2)).locale(locale))
         // Any pair that eases in is also slow enough to widen.
         return "Eases in from \(Frequency.text(TonePair.easeInBeat)) Hz over \(length) \(minutes). "
             + ending.shortExplanation(minutes: minutes)

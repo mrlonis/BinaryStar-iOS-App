@@ -24,10 +24,16 @@ nonisolated struct Settings: Equatable, Sendable {
         didSet { noiseLevel = min(max(noiseLevel, 0), 1) }
     }
     var noiseType = NoiseType.pink
-    /// 0 when the timer is off.
+    /// 0 when the timer is off, and otherwise 5 to 480.
     var timerMinutes = 0 {
-        didSet { if !Self.timerOptions.contains(timerMinutes) { timerMinutes = 0 } }
+        didSet {
+            if timerMinutes != 0, !Self.timerRange.contains(timerMinutes) { timerMinutes = 0 }
+            if !Self.timerOptions.contains(timerMinutes) { customTimerMinutes = timerMinutes }
+        }
     }
+    /// The last length that wasn't one of the fixed choices, so that the menu can
+    /// go on offering it. 0 until there is one.
+    private(set) var customTimerMinutes = 0
     var ending = SessionEnding.sleep
     /// Whether timed sessions begin with an ease-in. Kept while the timer is off,
     /// when it does nothing.
@@ -40,12 +46,27 @@ nonisolated struct Settings: Equatable, Sendable {
         min(max(value, toneVolumeRange.lowerBound), toneVolumeRange.upperBound)
     }
 
+    /// The fixed choices.
     static let timerOptions = [0, 10, 20, 30, 45, 60]
+    /// At 5 minutes, an ease-in is over 45 seconds before a Wake ending begins.
+    static let timerRange = 5...480
 
     init() {}
 
     var tones: TonePair {
         TonePair(left: leftFrequency, right: rightFrequency)
+    }
+
+    /// The lengths in the menu, in order: the fixed ones, and the custom one if there is one.
+    var timerChoices: [Int] {
+        Set(Self.timerOptions + [customTimerMinutes]).sorted()
+    }
+
+    /// Reads a typed length. One outside the range becomes the nearest limit.
+    static func parseTimerMinutes(_ text: String, locale: Locale = .current) -> Int? {
+        guard let value = Double(typed: text, locale: locale) else { return nil }
+        // Limited first, because a number can be too large for an `Int`.
+        return Int(min(max(value, Double(timerRange.lowerBound)), Double(timerRange.upperBound)).rounded())
     }
 
     /// How long a session lasts, in seconds. Endless when the timer is off.
@@ -62,6 +83,7 @@ nonisolated extension Settings {
         static let noiseLevel = "noiseLevel"
         static let noiseType = "noiseType"
         static let timerMinutes = "timerMinutes"
+        static let customTimerMinutes = "customTimerMinutes"
         static let ending = "timerEnding"
         static let easesIn = "easesIn"
         static let secondPair = PairKeys(isOn: "secondPairIsOn", left: "secondPairLeft", right: "secondPairRight")
@@ -92,6 +114,8 @@ nonisolated extension Settings {
         if let volume = Self.number(Key.toneVolume, in: defaults) { toneVolume = volume }
         update(&noiseLevel, from: Key.noiseLevel)
         noiseType = NoiseType(rawValue: UInt8(clamping: defaults.integer(forKey: Key.noiseType))) ?? .pink
+        // Choosing the custom length first leaves it in the menu.
+        timerMinutes = defaults.integer(forKey: Key.customTimerMinutes)
         timerMinutes = defaults.integer(forKey: Key.timerMinutes)
         ending = SessionEnding(rawValue: UInt8(clamping: defaults.integer(forKey: Key.ending))) ?? .sleep
         easesIn = defaults.bool(forKey: Key.easesIn)
@@ -106,6 +130,7 @@ nonisolated extension Settings {
         defaults.set(noiseLevel, forKey: Key.noiseLevel)
         defaults.set(Int(noiseType.rawValue), forKey: Key.noiseType)
         defaults.set(timerMinutes, forKey: Key.timerMinutes)
+        defaults.set(customTimerMinutes, forKey: Key.customTimerMinutes)
         defaults.set(Int(ending.rawValue), forKey: Key.ending)
         defaults.set(easesIn, forKey: Key.easesIn)
     }

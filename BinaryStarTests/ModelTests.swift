@@ -132,7 +132,7 @@ struct SettingsTests {
         settings.leftFrequency = 5
         settings.rightFrequency = 9_999
         settings.noiseLevel = 3
-        settings.timerMinutes = 7
+        settings.timerMinutes = 4
         #expect(settings.leftFrequency == 40)
         #expect(settings.rightFrequency == 1_000)
         #expect(settings.noiseLevel == 1)

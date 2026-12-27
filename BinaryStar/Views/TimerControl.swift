@@ -23,7 +23,7 @@ struct TimerControl: View {
             layout {
                 status
                     .frame(maxWidth: .infinity, alignment: .leading)
-                TimerMenu(minutes: $minutes, easesIn: $easesIn)
+                TimerMenu(minutes: $minutes, easesIn: $easesIn, choices: player.settings.timerChoices)
             }
             // Without this, the row stays too tall after going back to a smaller text size.
             .id(isStacked)
@@ -106,7 +106,8 @@ struct TimerControl: View {
     }
 }
 
-/// Chooses the timer's length, and whether a timed session eases in.
+/// Chooses the timer's length, from a list or by typing, and whether a timed
+/// session eases in.
 ///
 /// A picker in the menu style can't hold a switch, so this is a menu that holds
 /// both. While it's closed, it shows a picker like that as its label, only to look
@@ -114,38 +115,57 @@ struct TimerControl: View {
 struct TimerMenu: View {
     @Binding var minutes: Int
     @Binding var easesIn: Bool
+    /// The lengths to list, in minutes.
+    var choices = Settings.timerOptions
+
+    @State private var isTyping = false
+    @State private var typedText = ""
 
     var body: some View {
         Menu {
-            lengthPicker
+            // A picker would get a divider of its own, above Custom….
+            ForEach(choices, id: \.self) { option in
+                Toggle(isOn: Binding { minutes == option } set: { _ in minutes = option }) { text(for: option) }
+            }
+            Button("Custom…") {
+                typedText = ""
+                isTyping = true
+            }
             Divider()
             Toggle("Ease in from \(Frequency.text(TonePair.easeInBeat)) Hz", isOn: $easesIn)
                 // Only a session with a length has a first part.
                 .disabled(minutes == 0)
                 .accessibilityIdentifier("Ease in")
         } label: {
-            lengthPicker
-                .pickerStyle(.menu)
-                // Taps and VoiceOver go to the menu.
-                .allowsHitTesting(false)
-                // Hiding it isn't enough on iOS 27, which would still find a
-                // second button here.
-                .accessibilityRepresentation { Color.clear }
+            Picker("Timer", selection: $minutes) {
+                ForEach(choices, id: \.self) { text(for: $0).tag($0) }
+            }
+            .pickerStyle(.menu)
+            // Taps and VoiceOver go to the menu.
+            .allowsHitTesting(false)
+            // Hiding it isn't enough on iOS 27, which would still find a
+            // second button here.
+            .accessibilityRepresentation { Color.clear }
         }
         // Otherwise the system may reverse the list when it opens upward.
         .menuOrder(.fixed)
         .accessibilityLabel("Timer, \(minutes == 0 ? "Off" : "\(minutes) minutes")")
         .accessibilityIdentifier("Timer length")
+        .alert("Timer length", isPresented: $isTyping) {
+            TextField("\(minutes == 0 ? 15 : minutes)", text: $typedText)
+                .keyboardType(.numberPad)
+            Button("Cancel", role: .cancel) {}
+            Button("Set") {
+                if let typed = Settings.parseTimerMinutes(typedText) { minutes = typed }
+            }
+        } message: {
+            Text("From \(Settings.timerRange.lowerBound) to \(Settings.timerRange.upperBound) minutes")
+        }
     }
 
-    private var lengthPicker: some View {
-        Picker("Timer", selection: $minutes) {
-            ForEach(Settings.timerOptions, id: \.self) { option in
-                Text(option == 0 ? "Off" : "\(option) min")
-                    .accessibilityLabel(option == 0 ? "Off" : "\(option) minutes")
-                    .tag(option)
-            }
-        }
+    private func text(for option: Int) -> some View {
+        Text(option == 0 ? "Off" : "\(option) min")
+            .accessibilityLabel(option == 0 ? "Off" : "\(option) minutes")
     }
 }
 

@@ -36,11 +36,9 @@ nonisolated enum Frequency {
         return allowed(value.rounded())
     }
 
-    /// Reads a typed number in the person's own format, such as "432.5" or "432,5".
+    /// Reads a typed frequency. One outside the range becomes the nearest limit.
     static func parse(_ text: String, locale: Locale = .current) -> Double? {
-        let text = text.trimmingCharacters(in: .whitespaces)
-        guard let value = try? Double(text, format: .number.locale(locale)), value.isFinite else { return nil }
-        return allowed(value)
+        Double(typed: text, locale: locale).map(allowed)
     }
 
     /// For the screen, such as "206.5".
@@ -52,5 +50,14 @@ nonisolated enum Frequency {
     static func spokenText(_ value: Double) -> String {
         Measurement(value: value, unit: UnitFrequency.hertz)
             .formatted(.measurement(width: .wide, usage: .asProvided, numberFormatStyle: .number.precision(.fractionLength(0...1))))
+    }
+}
+
+nonisolated extension Double {
+    /// Reads a typed number in the person's own format, such as "432.5" or "432,5".
+    init?(typed text: String, locale: Locale) {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        guard let value = try? Double(text, format: .number.locale(locale)), value.isFinite else { return nil }
+        self = value
     }
 }

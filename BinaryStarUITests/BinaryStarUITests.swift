@@ -124,7 +124,7 @@ struct BinaryStarUITests {
         app.launchArguments = [
             "-leftFrequency", "\(first.0)", "-rightFrequency", "\(first.1)", "-toneVolume", "\(toneVolume)",
             "-noiseLevel", "\(noiseLevel)", "-noiseType", "\(noise.rawValue)",
-            "-timerMinutes", "\(timerMinutes)", "-timerEnding", wake ? "1" : "0", "-easesIn", easesIn ? "YES" : "NO",
+            "-timerMinutes", "\(timerMinutes)", "-customTimerMinutes", "0", "-timerEnding", wake ? "1" : "0", "-easesIn", easesIn ? "YES" : "NO",
             "-favorites", try SavedFavorite.launchArgument(for: favorites),
         ] + pairArguments + extraArguments
         app.launch()
@@ -517,6 +517,105 @@ struct BinaryStarUITests {
             problems += try await timerProblems(minutes: 45, paused: paused, wake: wake, easesIn: true)
         }
         #expect(problems.isEmpty, "\(problems.map(\.description).joined(separator: "\n"))")
+    }
+
+    // MARK: - Custom timer lengths
+
+    private var customChoice: XCUIElement { app.buttons["Custom…"] }
+    private var lengthAlert: XCUIElement { app.alerts["Timer length"] }
+
+    private func lengthChoice(_ minutes: Int) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH '\(minutes) min'")).firstMatch
+    }
+
+    /// Opens the menu, chooses Custom…, types, and taps a button.
+    private func typeLength(_ text: String, thenTap button: String = "Set", placeholder: String? = nil) async throws {
+        try await openTimerMenu()
+        customChoice.tap()
+        let field = lengthAlert.textFields.firstMatch
+        try #require(await eventually { field.exists })
+        if let placeholder { #expect(field.placeholderValue == placeholder && ["", placeholder].contains(field.value as? String)) }
+        if !text.isEmpty { field.typeText(text) }
+        lengthAlert.buttons[button].tap()
+        try #require(await eventually { !lengthAlert.exists && timerMenu.isHittable })
+        // A tap that comes while the alert is still closing does nothing.
+        try await Task.sleep(for: .milliseconds(500))
+    }
+
+    @Test func aCustomLengthStaysInTheMenu() async throws {
+        try await launch()
+        try await openTimerMenu()
+        customChoice.tap()
+        try #require(await eventually { lengthAlert.exists })
+        #expect(lengthAlert.staticTexts["From 5 to 480 minutes"].exists)
+        #expect(app.keyboards.keys["5"].exists && !app.keyboards.keys["a"].exists, "A number pad")
+        keepScreenshot("Timer length alert")
+        lengthAlert.buttons["Cancel"].tap()
+        try #require(await eventually { !lengthAlert.exists })
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(timerMenu.label == "Timer, Off" && !explanation.exists)
+
+        try await typeLength("25", placeholder: "15")
+        #expect(try await eventually { timerMenu.label == "Timer, 25 minutes" && explanation.exists })
+        try await openTimerMenu()
+        keepScreenshot("Timer menu, custom length")
+        let choices = [offChoice] + [10, 20, 25, 30, 45, 60].map(lengthChoice) + [customChoice, easeInSwitch]
+        #expect(choices.allSatisfy { $0.exists })
+        #expect(choices.map(\.frame.minY) == choices.map(\.frame.minY).sorted(), "They're in order")
+        #expect(choices.filter(\.isSelected).map(\.label) == [lengthChoice(25).label], "Only the current one has a checkmark")
+
+        // It stays after choosing another, until a new one replaces it.
+        try await tapInTimerMenu(tenMinutes)
+        #expect(try await eventually { timerMenu.label == "Timer, 10 minutes" })
+        try await openTimerMenu()
+        #expect(lengthChoice(25).exists && !lengthChoice(25).isSelected)
+        try await tapInTimerMenu(tenMinutes)
+        try await typeLength("3", placeholder: "10")
+        #expect(try await eventually { timerMenu.label == "Timer, 5 minutes" }, "The nearest limit")
+        try await openTimerMenu()
+        #expect(lengthChoice(5).isSelected && !lengthChoice(25).exists)
+        try await tapInTimerMenu(lengthChoice(5))
+
+        // Cancel, and nothing typed.
+        try await typeLength("99", thenTap: "Cancel", placeholder: "5")
+        try await typeLength("", placeholder: "5")
+        #expect(timerMenu.label == "Timer, 5 minutes")
+        try await openTimerMenu()
+        #expect(lengthChoice(5).isSelected && !lengthChoice(99).exists)
+        try await tapInTimerMenu(lengthChoice(5))
+        // A fixed length is only selected, and the custom one stays.
+        try await typeLength("30")
+        #expect(try await eventually { timerMenu.label == "Timer, 30 minutes" })
+        try await openTimerMenu()
+        #expect(lengthChoice(30).isSelected && lengthChoice(5).exists)
+        #expect(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '30 min'")).count == 1)
+    }
+
+    @Test func aNewLengthRestartsTheCountdown() async throws {
+        try await launch(timerMinutes: 10)
+        try await pauseTimer()
+        let reset = app.buttons["Reset timer"], timeLeft = app.staticTexts["Time left"]
+        let paused = timeLeft.label
+        try await typeLength("10")
+        #expect(reset.exists && timeLeft.label == paused, "The same length changes nothing")
+        try await typeLength("12")
+        #expect(try await eventually { timerMenu.label == "Timer, 12 minutes" && !reset.exists && !timeLeft.exists })
+    }
+
+    @Test func theLongestTimeLeftStaysOnOneLine() async throws {
+        try await launch(timerMinutes: 480)
+        let oneLine = app.staticTexts["Timer"].frame.height
+        try await pauseTimer()
+        let timeLeft = app.staticTexts["Time left"]
+        #expect(timeLeft.label.hasPrefix("479 minutes, 5"))
+        keepScreenshot("Longest timer")
+        let row = [app.staticTexts["Timer"], timeLeft, app.buttons["Reset timer"], timerMenu].map(\.frame)
+        for (left, right) in zip(row, row.dropFirst()) {
+            #expect(left.maxX <= right.maxX && abs(left.midY - right.midY) < 1, "Side by side")
+        }
+        #expect(row[1].maxX < row[2].midX && row[2].midX < row[3].minX)
+        #expect(abs(row[1].height - oneLine) < 1)
+        #expect(row[3].maxX <= app.frame.maxX)
     }
 
     // MARK: - Tone volume
