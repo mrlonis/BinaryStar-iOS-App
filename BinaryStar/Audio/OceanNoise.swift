@@ -146,11 +146,11 @@ nonisolated extension WaveClock.Wave {
     func reading(isRight: Bool) -> WaveClock.Reading {
         let time = time - max(0, isRight ? lag : -lag)
 
-        let risen = smooth(time / rise)
+        let risen = sCurve(clamp(time / rise))
         let fallen = clamp((time - rise) / fall)
 
         // The foam comes in late in the rise and outlasts the wave a little.
-        let foamed = smooth((time - rise * 0.6) / (rise * 0.5))
+        let foamed = sCurve(clamp((time - rise * 0.6) / (rise * 0.5)))
         let faded = clamp((time - rise * 0.85) / (fall * 1.15))
 
         return WaveClock.Reading(
@@ -161,12 +161,6 @@ nonisolated extension WaveClock.Wave {
 
     private func clamp(_ value: Double) -> Double {
         min(1, max(0, value))
-    }
-
-    /// An S-curve from 0 to 1.
-    private func smooth(_ value: Double) -> Double {
-        let value = clamp(value)
-        return value * value * (3 - 2 * value)
     }
 }
 

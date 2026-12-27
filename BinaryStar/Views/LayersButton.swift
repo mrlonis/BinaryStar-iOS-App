@@ -21,7 +21,7 @@ struct LayersButton: View {
             Image(systemName: count == 0 ? "square.stack" : "square.stack.fill")
                 .font(.title2)
                 .overlay(alignment: .topTrailing) { sign }
-                .frame(minWidth: FavoritesButton.minimumSize, minHeight: FavoritesButton.minimumSize)
+                .frame(minWidth: TapTarget.minimumSize, minHeight: TapTarget.minimumSize)
                 .contentShape(.rect)
         }
         .accessibilityLabel("Layers")

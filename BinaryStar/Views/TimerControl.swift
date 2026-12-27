@@ -34,11 +34,8 @@ struct TimerControl: View {
     }
 
     private var row: some View {
-        // Side by side at ordinary text sizes, and stacked at large ones.
         let isStacked = dynamicTypeSize >= .xxLarge
-        let layout = isStacked
-            ? AnyLayout(VStackLayout(alignment: .leading))
-            : AnyLayout(HStackLayout())
+        let layout = AnyLayout.row(isStacked: isStacked)
         return layout {
             status
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -116,18 +113,5 @@ struct TimerControl: View {
         .accessibilityLabel("Timer, \(spokenLength)")
         .accessibilityInputLabels(["Timer", shortLength, spokenLength])
         .accessibilityIdentifier("Timer length")
-    }
-}
-
-/// Reaches past a small control's edges to make it at least 44 points each
-/// way. Unlike a frame or padding, this doesn't affect the layout.
-private nonisolated struct TapTarget: Shape {
-    private static let minimumSize = 44.0
-
-    func path(in rect: CGRect) -> Path {
-        Path(rect.insetBy(
-            dx: min(rect.width - Self.minimumSize, 0) / 2,
-            dy: min(rect.height - Self.minimumSize, 0) / 2
-        ))
     }
 }

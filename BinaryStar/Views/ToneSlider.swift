@@ -9,9 +9,7 @@ import SwiftUI
 struct ToneSlider: View {
     @Binding var volume: Double
 
-    private var percentage: String {
-        volume.formatted(.percent.precision(.fractionLength(0)))
-    }
+    private var percentage: String { volume.percentText }
 
     var body: some View {
         VStack(spacing: 0) {

@@ -253,10 +253,7 @@ struct BinaryStarUITests {
         }
         try await waitUntilStill(app.sliders["Tone slider"])
         func screen() throws -> [(name: String, frame: CGRect)] {
-            func flatten(_ element: any XCUIElementSnapshot) -> [(name: String, frame: CGRect)] {
-                [("\(element.identifier) \(element.label)", element.frame)] + element.children.flatMap(flatten)
-            }
-            return flatten(try app.snapshot())
+            try everyElement().map { ("\($0.identifier) \($0.label)", $0.frame) }
         }
         let before = try screen()
         #expect(before.count > 20)
@@ -298,20 +295,7 @@ struct BinaryStarUITests {
 
     @Test(arguments: [false, true], [Noise.pink, .swells])
     private func passesTheAccessibilityAudit(paused: Bool, noise: Noise) async throws {
-        var problems = try await timerProblems(minutes: 10, paused: paused, noise: noise)
-
-        // On the iPhone 13 mini, the audit finds text that has no element. It
-        // seems to read "Timer" and "10 min" as one line: hiding either one
-        // makes it pass, and so does a timer of 45 or 60 minutes. VoiceOver
-        // gets both, as `timerRowIsExposedToAccessibility` checks.
-        if ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone14,4" {
-            let misread = problems.firstIndex(where: \.isTextWithoutElement).map { problems.remove(at: $0) }
-            withKnownIssue("The audit reads the timer row as one line") {
-                #expect(misread == nil)
-            }
-            // Only the timer row's text changes, so this catches anything else.
-            problems += try await timerProblems(minutes: 45, paused: paused, noise: noise)
-        }
+        let problems = try await timerProblems(minutes: 10, paused: paused, noise: noise)
         #expect(problems.isEmpty, "\(problems.map(\.description).joined(separator: "\n"))")
     }
 
@@ -679,14 +663,13 @@ struct BinaryStarUITests {
             try await launch(timerMinutes: minutes, wake: wake, easesIn: easesIn, startsWithBell: startsWithBell)
             // Where space is tight, the rows move closer together just after launch.
             try await waitUntilStill(minutes > 0 ? explanation : timerButton)
-            func flatten(_ element: any XCUIElementSnapshot) -> [(name: String, frame: CGRect)] {
+            return try everyElement().map { element in
                 let isText = element.identifier == "Timer explanation"
                 // Its words differ, and so does the width of the longer line.
                 let name = isText ? element.identifier : "\(element.elementType.rawValue) \(element.identifier) \(element.label)"
                 let frame = isText ? CGRect(origin: element.frame.origin, size: CGSize(width: 0, height: element.frame.height)) : element.frame
-                return [(name, frame)] + element.children.flatMap(flatten)
+                return (name, frame)
             }
-            return flatten(try app.snapshot())
         }
         let before = try await screen(wake: minutes > 0, easesIn: false, startsWithBell: minutes > 0)
         let button = timerButton.frame
@@ -708,17 +691,10 @@ struct BinaryStarUITests {
         }
     }
 
-    /// The same checks as in `passesTheAccessibilityAudit`, with the same two known issues.
+    /// The same checks as in `passesTheAccessibilityAudit`.
     @Test(arguments: [false, true], [false, true])
     func anEaseInPassesTheAccessibilityAudit(paused: Bool, wake: Bool) async throws {
-        var problems = try await timerProblems(minutes: 10, paused: paused, wake: wake, easesIn: true)
-        if ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone14,4" {
-            let misread = problems.firstIndex(where: \.isTextWithoutElement).map { problems.remove(at: $0) }
-            withKnownIssue("The audit reads the timer row as one line") {
-                #expect(misread == nil)
-            }
-            problems += try await timerProblems(minutes: 45, paused: paused, wake: wake, easesIn: true)
-        }
+        let problems = try await timerProblems(minutes: 10, paused: paused, wake: wake, easesIn: true)
         #expect(problems.isEmpty, "\(problems.map(\.description).joined(separator: "\n"))")
     }
 
@@ -829,12 +805,10 @@ struct BinaryStarUITests {
         try await launch(favorites: [SavedFavorite.examples[0]])
         /// Everything on the screen, each with the name of the control it belongs to.
         func screen() throws -> [(name: String, state: String)] {
-            func flatten(_ element: any XCUIElementSnapshot, in parent: String) -> [(name: String, state: String)] {
-                let name = element.identifier.isEmpty || parent == "favoritesButton" ? parent : element.identifier
-                return [(name, "\(element.label), \(element.value ?? "none"), \(element.frame)")]
-                    + element.children.flatMap { flatten($0, in: name) }
+            try everyElement(under: "screen") { parent, element in
+                element.identifier.isEmpty || parent == "favoritesButton" ? parent : element.identifier
             }
-            return flatten(try app.snapshot(), in: "screen")
+            .map { ($0.context, "\($0.element.label), \($0.element.value ?? "none"), \($0.element.frame)") }
         }
         #expect(toneSlider.label == "Tone volume" && toneSlider.value as? String == "100%")
         #expect(!app.staticTexts["Tones"].exists && !app.staticTexts["100%"].exists, "VoiceOver gets both from the slider alone")
@@ -1513,14 +1487,11 @@ struct BinaryStarUITests {
     /// Reads the whole screen once per step. Looking up every element at every
     /// step makes XCTest log so much inside the app that its own logging crashes there.
     private func sizesInLayers(_ names: [String]) async throws -> [String: CGSize] {
-        func flatten(_ element: any XCUIElementSnapshot) -> [any XCUIElementSnapshot] {
-            [element] + element.children.flatMap(flatten)
-        }
         var sizes: [String: CGSize] = [:]
         let top = app.navigationBars["Layers"].frame.maxY
         // Small steps, so that nothing passes by between two looks.
         for _ in 0..<30 where sizes.count < names.count {
-            let screen = flatten(try app.snapshot())
+            let screen = try everyElement()
             for name in names where sizes[name] == nil {
                 guard let found = screen.first(where: { $0.identifier == name || $0.label == name }),
                       found.frame.midY > top, found.frame.midY < app.frame.maxY,
@@ -1580,9 +1551,8 @@ struct BinaryStarUITests {
         #expect(problems.isEmpty, "\(problems.joined(separator: "\n"))")
     }
 
-    /// With 45 minutes, for the reason given in `passesTheAccessibilityAudit`.
     @Test func threeBeatsPassTheAccessibilityAudit() async throws {
-        try await launch(timerMinutes: 45, extraPairs: Self.differentPairs)
+        try await launch(timerMinutes: 10, extraPairs: Self.differentPairs)
         let problems = try await auditProblems()
         #expect(problems.isEmpty, "\(problems.map(\.description).joined(separator: "\n"))")
     }
@@ -1721,11 +1691,7 @@ struct BinaryStarUITests {
             try await waitUntilStill(timerOn ? app.staticTexts["Timer explanation"] : app.buttons["Timer length"])
             #expect(layersButton.isHittable && layersButton.value as? String == layersValue)
             keepScreenshot("Main screen, \(layersValue)\(timerOn ? ", timer on" : "")")
-            func flatten(_ element: any XCUIElementSnapshot) -> [(name: String, frame: CGRect)] {
-                [("\(element.elementType.rawValue) \(element.identifier) \(element.label)", element.frame)]
-                    + element.children.flatMap(flatten)
-            }
-            return flatten(try app.snapshot())
+            return try everyElement().map { ("\($0.elementType.rawValue) \($0.identifier) \($0.label)", $0.frame) }
         }
         let without = try await screen((300, 306), layersValue: "1 extra pair on")
         if !timerOn { try await expectNoScrolling() }
@@ -1784,7 +1750,6 @@ struct BinaryStarUITests {
         #expect(problems.isEmpty, "\(problems.joined(separator: "\n"))")
     }
 
-    /// With 45 minutes, for the reason given in `passesTheAccessibilityAudit`.
     @Test func theSignPassesTheAccessibilityAudit() async throws {
         try await launch(timerMinutes: 45, extraPairs: [(210, 216)])
         #expect(layersButton.value as? String == "1 extra pair on, some tones too close")
@@ -1793,6 +1758,22 @@ struct BinaryStarUITests {
     }
 
     // MARK: - Helpers
+
+    /// Everything on the screen, from the top down, in a single look.
+    private func everyElement() throws -> [any XCUIElementSnapshot] {
+        try everyElement(under: ()) { _, _ in }.map(\.element)
+    }
+
+    /// The same, with something that each element works out from what its parent has.
+    private func everyElement<Context>(
+        under context: Context, _ next: (Context, any XCUIElementSnapshot) -> Context
+    ) throws -> [(context: Context, element: any XCUIElementSnapshot)] {
+        func flatten(_ element: any XCUIElementSnapshot, under parent: Context) -> [(context: Context, element: any XCUIElementSnapshot)] {
+            let context = next(parent, element)
+            return [(context, element)] + element.children.flatMap { flatten($0, under: context) }
+        }
+        return flatten(try app.snapshot(), under: context)
+    }
 
     /// Starts the timer and then pauses it, which is when Reset appears.
     private func pauseTimer() async throws {
@@ -1825,7 +1806,6 @@ struct BinaryStarUITests {
 
     private struct AuditProblem {
         let description: String
-        let isTextWithoutElement: Bool
         let isClippedWithoutElement: Bool
     }
 
@@ -1848,7 +1828,6 @@ struct BinaryStarUITests {
             let element = issue.element.map { "\($0) \($0.frame)" } ?? "no element"
             let problem = AuditProblem(
                 description: "\(issue.detailedDescription) [\(element)]",
-                isTextWithoutElement: issue.auditType == .elementDetection && issue.element == nil,
                 isClippedWithoutElement: issue.auditType == .textClipped && issue.element == nil
             )
             if let element = issue.element, element.frame.intersects(playButton) {

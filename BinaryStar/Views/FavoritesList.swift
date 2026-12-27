@@ -99,9 +99,7 @@ struct FavoritesList: View {
 
     private func saveLabel(_ title: String, symbol: String, @ViewBuilder detail: () -> some View) -> some View {
         // A `Label` would wrap its text around the symbol at the largest sizes.
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading))
-            : AnyLayout(HStackLayout(spacing: 12))
+        let layout = AnyLayout.row(isStacked: dynamicTypeSize.isAccessibilitySize, spacing: 12)
         return layout {
             Image(systemName: symbol)
                 .font(.title3)
@@ -175,10 +173,7 @@ private struct FavoriteRow: View {
 
     var body: some View {
         if favorite.sound.extraPairs.isEmpty {
-            // Side by side at ordinary text sizes, and stacked at large ones.
-            let layout = dynamicTypeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading))
-                : AnyLayout(HStackLayout(spacing: 12))
+            let layout = AnyLayout.row(isStacked: dynamicTypeSize.isAccessibilitySize, spacing: 12)
             layout {
                 VStack(alignment: .leading) {
                     name

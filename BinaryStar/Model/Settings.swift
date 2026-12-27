@@ -115,15 +115,12 @@ nonisolated extension Settings {
     /// Not part of the initializer, because that doesn't run `didSet`, which is
     /// what corrects values that are out of range.
     private mutating func load(from defaults: UserDefaults) {
-        func update(_ value: inout Double, from key: String) {
-            if defaults.object(forKey: key) != nil { value = defaults.double(forKey: key) }
-        }
-        update(&leftFrequency, from: Key.leftFrequency)
-        update(&rightFrequency, from: Key.rightFrequency)
+        leftFrequency = Self.number(Key.leftFrequency, in: defaults) ?? leftFrequency
+        rightFrequency = Self.number(Key.rightFrequency, in: defaults) ?? rightFrequency
         secondPair = Self.extraPair(Key.secondPair, in: defaults)
         thirdPair = Self.extraPair(Key.thirdPair, in: defaults)
-        if let volume = Self.number(Key.toneVolume, in: defaults) { toneVolume = volume }
-        update(&noiseLevel, from: Key.noiseLevel)
+        toneVolume = Self.number(Key.toneVolume, in: defaults) ?? toneVolume
+        noiseLevel = Self.number(Key.noiseLevel, in: defaults) ?? noiseLevel
         noiseType = NoiseType(rawValue: UInt8(clamping: defaults.integer(forKey: Key.noiseType))) ?? .pink
         // Choosing the custom length first leaves it among the choices.
         timerMinutes = defaults.integer(forKey: Key.customTimerMinutes)

@@ -45,7 +45,7 @@ struct SettingsButton: View {
         Button(action: action) {
             Image(systemName: "gearshape")
                 .font(.title2)
-                .frame(minWidth: FavoritesButton.minimumSize, minHeight: FavoritesButton.minimumSize)
+                .frame(minWidth: TapTarget.minimumSize, minHeight: TapTarget.minimumSize)
                 .contentShape(.rect)
         }
         .accessibilityLabel("Settings")

@@ -7,8 +7,6 @@ import SwiftUI
 
 /// A star that opens the favorites, filled in when the current sound is one of them.
 struct FavoritesButton: View {
-    static let minimumSize = 44.0
-
     /// The name of the favorite that matches the current sound.
     let savedName: String?
     let action: () -> Void
@@ -17,7 +15,7 @@ struct FavoritesButton: View {
         Button(action: action) {
             Image(systemName: savedName == nil ? "star" : "star.fill")
                 .font(.title2)
-                .frame(minWidth: Self.minimumSize, minHeight: Self.minimumSize)
+                .frame(minWidth: TapTarget.minimumSize, minHeight: TapTarget.minimumSize)
                 .contentShape(.rect)
         }
         .accessibilityLabel("Favorites")

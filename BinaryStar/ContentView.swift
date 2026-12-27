@@ -147,7 +147,7 @@ struct ContentView: View {
         } else {
             BeatReadout(
                 beats: player.beats,
-                numberInset: Self.buttonMargin + FavoritesButton.minimumSize - Self.margin
+                numberInset: Self.buttonMargin + TapTarget.minimumSize - Self.margin
             )
             .overlay(alignment: Alignment(horizontal: .leading, vertical: .beatNumber)) { layers }
             .overlay(alignment: Alignment(horizontal: .trailing, vertical: .beatNumber)) { star }

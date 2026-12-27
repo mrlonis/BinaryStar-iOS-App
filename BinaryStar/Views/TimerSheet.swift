@@ -193,7 +193,7 @@ private struct LengthChoices: View {
                 .font(.subheadline)
                 .padding(.horizontal, 2)
                 .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: FavoritesButton.minimumSize)
+                .frame(maxWidth: .infinity, minHeight: TapTarget.minimumSize)
                 .background(isChosen ? AnyShapeStyle(.chosenLength) : AnyShapeStyle(.fill.tertiary), in: .rect(cornerRadius: 10))
                 .contentShape(.rect)
         }
