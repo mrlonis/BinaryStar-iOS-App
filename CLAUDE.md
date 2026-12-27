@@ -81,7 +81,7 @@ Follow this unless the prompt asks for something else.
 - Tests can't tell how something sounds or behaves on a real iPhone. Say so in the pull request, with what to listen for.
 - The left and right tones never mix.
 - Nothing on screen flashes or pulses at the beat rate, because it could trigger seizures.
-- No text claims that the app improves health or causes a mental state.
+- No text claims that the app improves health or causes a mental state. The brainwave labels in `Model/Beat`, such as "Theta · Deep meditation", are the one exception: they name the ranges and aren't promises, so keep them as they are.
 - The app is always dark, and supports VoiceOver, Dynamic Type, and Reduce Motion.
 - All sound is generated in code, with no audio files, and only Apple frameworks are used.
 - Work on a branch and open a pull request. Never push to `main`.
