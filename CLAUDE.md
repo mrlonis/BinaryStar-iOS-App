@@ -4,11 +4,12 @@ A SwiftUI binaural beats app for iPhone, iOS 18 and later. No packages. Folders 
 
 ## Which files to open
 
-Open only the rows a change needs. Search with `grep` for an existing helper before writing one. Don't read all the tests: open the matching file, and in `BinaryStarUITests.swift` (over 1,400 lines) find the `// MARK:` section and read only that.
+Open only the rows a change needs. Search with `grep` for an existing helper before writing one. Don't read all the tests: open the matching file, and in `BinaryStarUITests.swift` (over 1,700 lines) find the `// MARK:` section and read only that.
 
 | Change | App files, in `BinaryStar/` | Tests, in `BinaryStarTests/` |
 |---|---|---|
 | Tones, fades, timer in samples | `Audio/BinauralGenerator` | `BinauralGeneratorTests`, `OnePairRecordingTests` |
+| Tone volume | `Audio/BinauralGenerator`, `Model/Settings`, `Views/ToneSlider` | `ToneVolumeTests` |
 | Noise sounds and switching | `Audio/*Noise`, `Audio/NoiseMix`, `Model/NoiseType` | `NoiseTypeTests`, `NoiseSwitchTests`, `OceanWaveTests` |
 | Extra pairs (Layers), clashes | `Model/ExtraPair`, `Audio/PairMix`, `Views/Layers*` | `ExtraPairTests`, `PairTests`, `LayersButtonTests` |
 | Sleep, Wake | `Model/SessionEnding` | `SessionEndingTests` |
@@ -21,7 +22,8 @@ Open only the rows a change needs. Search with `grep` for an existing helper bef
 | Beat text | `Model/Beat`, `Model/Beats`, `Views/BeatReadout` | `BeatsTests`, `ModelTests` |
 | Main screen layout | `ContentView`, `Views/GrowingStack` | `GrowingStackTests` |
 | Waves | `Model/WaveTraces`, `Views/WaveDisplay` | `WaveTracesTests`, `WaveDisplayTests` |
-| Timer, noise and ear controls | `Views/TimerControl`, `Views/NoiseSlider`, `Views/FrequencySelector` | `EaseInTests`, `NoiseSliderTests` |
+| Timer lengths and menu | `Model/Settings`, `Views/TimerControl` | `TimerLengthTests`, `EaseInTests` |
+| Noise and ear controls | `Views/NoiseSlider`, `Views/FrequencySelector` | `NoiseSliderTests` |
 
 `SignalAnalysis.swift` has the shared audio test helpers: `Recorder`, `NoiseRecorder`, and frequency and level measurements.
 
@@ -74,5 +76,5 @@ Follow this unless the prompt asks for something else.
 - Settings reach the audio thread only through the atomics in `ToneControls`. Values that must change together share one atomic.
 - Every audible change is smoothed, with no clicks or jumps, even when changed again partway through a fade.
 - One pair of tones must sound exactly as before. Don't re-record `OnePairRecordingTests` to make it pass.
-- Stored keys and `NoiseType` numbers never change. Missing or bad stored values fall back to a default and never crash.
+- The app hasn't been released, so stored data may change freely until it is, with nothing to migrate. Missing or bad stored values must still never crash it: settings fall back to a default, and a favorite with one is skipped.
 - Tests can't tell how something sounds or behaves on a real iPhone. Say so in the pull request, with what to listen for.
