@@ -14,10 +14,11 @@ private struct SavedFavorite {
     let name: String
     let left: Double
     let right: Double
+    var volume = 1.0
     let noise: Double
-    /// Nil is how favorites were stored before there was a choice, which means pink.
-    var noiseType: Int?
-    /// Left and right. Favorites without any are stored as they were before there could be any.
+    /// Pink.
+    var noiseType = 0
+    /// Left and right.
     var extraPairs: [(Double, Double)] = []
 
     /// What VoiceOver says for its row in the list.
@@ -62,11 +63,11 @@ private struct SavedFavorite {
     /// Stored data has to be written as hex in a launch argument, such as "<5b5d>".
     static func launchArgument(for favorites: [SavedFavorite]) throws -> String {
         let entries = favorites.map { favorite -> [String: Any] in
-            var sound: [String: Any] = ["left": favorite.left, "right": favorite.right, "noiseLevel": favorite.noise]
-            sound["noiseType"] = favorite.noiseType
-            if !favorite.extraPairs.isEmpty {
-                sound["extraPairs"] = favorite.extraPairs.map { ["left": $0.0, "right": $0.1] }
-            }
+            let sound: [String: Any] = [
+                "left": favorite.left, "right": favorite.right, "toneVolume": favorite.volume,
+                "noiseLevel": favorite.noise, "noiseType": favorite.noiseType,
+                "extraPairs": favorite.extraPairs.map { ["left": $0.0, "right": $0.1] },
+            ]
             return ["id": UUID().uuidString, "name": favorite.name, "sound": sound]
         }
         let data = try JSONSerialization.data(withJSONObject: entries)
@@ -109,8 +110,8 @@ struct BinaryStarUITests {
 
     /// Launch arguments override saved settings, so every test starts the same.
     private func launch(
-        timerMinutes: Int = 0, wake: Bool = false, easesIn: Bool = false, noise: Noise = .pink, noiseLevel: Double = 0.2,
-        first: (Double, Double) = (200, 206), extraPairs: [(Double, Double)] = [],
+        timerMinutes: Int = 0, wake: Bool = false, easesIn: Bool = false, toneVolume: Double = 1, noise: Noise = .pink,
+        noiseLevel: Double = 0.2, first: (Double, Double) = (200, 206), extraPairs: [(Double, Double)] = [],
         favorites: [SavedFavorite] = [], _ extraArguments: [String] = []
     ) async throws {
         // A frequency that isn't a number counts as never set. Without it, the app
@@ -121,7 +122,8 @@ struct BinaryStarUITests {
                     "-\(name)PairRight", pair.map { "\($0.1)" } ?? "none"]
         }
         app.launchArguments = [
-            "-leftFrequency", "\(first.0)", "-rightFrequency", "\(first.1)", "-noiseLevel", "\(noiseLevel)", "-noiseType", "\(noise.rawValue)",
+            "-leftFrequency", "\(first.0)", "-rightFrequency", "\(first.1)", "-toneVolume", "\(toneVolume)",
+            "-noiseLevel", "\(noiseLevel)", "-noiseType", "\(noise.rawValue)",
             "-timerMinutes", "\(timerMinutes)", "-timerEnding", wake ? "1" : "0", "-easesIn", easesIn ? "YES" : "NO",
             "-favorites", try SavedFavorite.launchArgument(for: favorites),
         ] + pairArguments + extraArguments
@@ -228,6 +230,46 @@ struct BinaryStarUITests {
     @Test func timerOffFitsWithoutScrolling() async throws {
         try await launch()
         try await expectNoScrolling()
+    }
+
+    /// Hiding the waves' labels makes room for them. If the layout changed its mind
+    /// about that, everything below them would keep moving.
+    @Test(arguments: [(0, false), (0, true), (10, false), (10, true)])
+    func nothingMovesByItself(minutes: Int, playing: Bool) async throws {
+        try await launch(timerMinutes: minutes, wake: true)
+        if playing {
+            app.buttons["playButton"].tap()
+            try #require(await eventually { app.buttons["playButton"].label == "Pause" })
+        }
+        if minutes > 0, playing {
+            // "9:59 left" is narrower than "10:00 left".
+            let timeLeft = app.staticTexts["Time left"]
+            try #require(await eventually(within: 10) { timeLeft.exists && timeLeft.label.hasPrefix("9 minutes") })
+        }
+        try await waitUntilStill(app.sliders["Tone slider"])
+        func screen() throws -> [(name: String, frame: CGRect)] {
+            func flatten(_ element: any XCUIElementSnapshot) -> [(name: String, frame: CGRect)] {
+                [("\(element.identifier) \(element.label)", element.frame)] + element.children.flatMap(flatten)
+            }
+            return flatten(try app.snapshot())
+        }
+        let before = try screen()
+        #expect(before.count > 20)
+        var moved = Set<String>()
+        var count = 0
+        let deadline = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < deadline {
+            let now = try screen()
+            if now.count != before.count { moved.insert("\(now.count) elements instead of \(before.count)") }
+            for (new, old) in zip(now, before) {
+                let changes = [new.frame.minX - old.frame.minX, new.frame.minY - old.frame.minY,
+                               new.frame.width - old.frame.width, new.frame.height - old.frame.height]
+                if changes.contains(where: { abs($0) > 0.01 }) { moved.insert("\(old.name) \(old.frame) became \(new.frame)") }
+            }
+            count += 1
+        }
+        #expect(moved.isEmpty, "\(moved.sorted().joined(separator: "\n"))")
+        #expect(count > 3)
     }
 
     @Test func largestTextSizeScrollsToEverything() async throws {
@@ -477,6 +519,103 @@ struct BinaryStarUITests {
         #expect(problems.isEmpty, "\(problems.map(\.description).joined(separator: "\n"))")
     }
 
+    // MARK: - Tone volume
+
+    private var toneSlider: XCUIElement { app.sliders["Tone slider"] }
+
+    /// Drags the slider between two parts of its width. Its element also covers the
+    /// text above it, so this measures from the bottom.
+    private func dragToneSlider(from start: Double, to end: Double) async throws {
+        func point(_ x: Double) -> XCUICoordinate {
+            toneSlider.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 1)).withOffset(CGVector(dx: 0, dy: -15.5))
+        }
+        point(start).press(forDuration: 0.1, thenDragTo: point(end))
+        // XCTest drops a tap that comes too soon after a drag.
+        try await Task.sleep(for: .milliseconds(500))
+    }
+
+    @Test func draggingTheToneSliderChangesOnlyTheVolumeAndTheStar() async throws {
+        try await launch(favorites: [SavedFavorite.examples[0]])
+        /// Everything on the screen, each with the name of the control it belongs to.
+        func screen() throws -> [(name: String, state: String)] {
+            func flatten(_ element: any XCUIElementSnapshot, in parent: String) -> [(name: String, state: String)] {
+                let name = element.identifier.isEmpty || parent == "favoritesButton" ? parent : element.identifier
+                return [(name, "\(element.label), \(element.value ?? "none"), \(element.frame)")]
+                    + element.children.flatMap { flatten($0, in: name) }
+            }
+            return flatten(try app.snapshot(), in: "screen")
+        }
+        #expect(toneSlider.label == "Tone volume" && toneSlider.value as? String == "100%")
+        #expect(!app.staticTexts["Tones"].exists && !app.staticTexts["100%"].exists, "VoiceOver gets both from the slider alone")
+        #expect(star.value as? String == "Current settings saved as Evening sit")
+        let before = try screen()
+
+        try await dragToneSlider(from: 0.95, to: 0.5)
+        try #require(await eventually { toneSlider.value as? String != "100%" })
+        #expect(star.value as? String == "Current settings not saved")
+        let after = try screen()
+        try #require(after.count == before.count)
+        let changed = Set(zip(after, before).filter { $0.state != $1.state }.map(\.0.name))
+        #expect(changed == ["Tone slider", "favoritesButton"])
+
+        // Both ends, where it stops.
+        try await dragToneSlider(from: 0.5, to: -0.1)
+        #expect(try await eventually { toneSlider.value as? String == "10%" })
+        try await dragToneSlider(from: 0.04, to: 1.1)
+        #expect(try await eventually { toneSlider.value as? String == "100%" })
+        #expect(try await eventually { star.value as? String == "Current settings saved as Evening sit" })
+        #expect(try screen().map(\.state) == before.map(\.state))
+    }
+
+    /// With the longest text there can be on one line, and with several pairs.
+    @Test func quietFavoritesComeBack() async throws {
+        let quiet = [
+            SavedFavorite(
+                name: "Barely there", left: 200, right: 206, volume: 0.1, noise: 1, noiseType: 3,
+                label: "Barely there, left 200 hertz, right 206 hertz, tones 10 percent, ocean swells 100 percent, 6 hertz beat"
+            ),
+            SavedFavorite(
+                name: "Quiet layers", left: 200, right: 206, volume: 0.6, noise: 0.5, noiseType: 3, extraPairs: Self.differentPairs,
+                label: "Quiet layers, left 200 hertz, right 206 hertz, second pair left 300 hertz, right 310 hertz, "
+                    + "third pair left 500 hertz, right 503 hertz, tones 60 percent, ocean swells 50 percent, 6 hertz, 10 hertz, and 3 hertz beats"
+            ),
+        ]
+        try await launch(toneVolume: 0.6, favorites: quiet)
+        #expect(toneSlider.value as? String == "60%")
+        try await openFavorites()
+        saveRow.tap()
+        try #require(await eventually { app.alerts["Save favorite"].exists })
+        #expect(app.alerts.staticTexts["Left 200 · Right 206 · Tones 60% · Pink 20%"].exists)
+        try await saveName("Soft")
+        #expect(try await eventually { app.staticTexts["Current settings are saved, as Soft"].exists })
+        keepScreenshot("Quiet favorites")
+        for (favorite, volume) in [(quiet[0], "10%"), (quiet[1], "60%")] {
+            row(favorite).tap()
+            #expect(try await eventually { star.isHittable && star.value as? String == "Current settings saved as \(favorite.name)" })
+            #expect(toneSlider.value as? String == volume)
+            try await openFavorites()
+        }
+        app.buttons["Soft, left 200 hertz, right 206 hertz, tones 60 percent, pink noise 20 percent, 6 hertz beat"].tap()
+        #expect(try await eventually { star.isHittable && star.value as? String == "Current settings saved as Soft" })
+        #expect(toneSlider.value as? String == "60%" && noiseSlider.value as? String == "20%")
+    }
+
+    @Test func largestTextSizeReachesTheToneSlider() async throws {
+        try await launch(toneVolume: 0.5, Self.largestTextSize)
+        #expect(try await swipeUpUntil { toneSlider.exists && toneSlider.isHittable && toneSlider.frame.maxY <= app.buttons["playButton"].frame.minY })
+        try await waitUntilStill(toneSlider)
+        keepScreenshot("Tone slider, largest text")
+        try await dragToneSlider(from: 0.45, to: 1.1)
+        #expect(try await eventually { toneSlider.value as? String == "100%" })
+    }
+
+    /// On the iPhone SE, which has no room for the waves' labels even with the timer off.
+    @Test func theScreenWithoutLabelsPassesTheAccessibilityAudit() async throws {
+        try await launch(toneVolume: 0.6)
+        let problems = try await auditProblems()
+        #expect(problems.isEmpty, "\(problems.map(\.description).joined(separator: "\n"))")
+    }
+
     // MARK: - Noise
 
     private var noiseMenu: XCUIElement { app.buttons["Noise type"] }
@@ -513,8 +652,8 @@ struct BinaryStarUITests {
 
         // The slider's distance from the one above is what it was when this row
         // was plain text: 49 points for the row, plus the space between rows.
-        // Only the iPhone SE uses the smaller space with the timer off.
-        let distance = 49.0 + (app.frame.height <= 667 ? 8 : 12)
+        // The iPhone SE and 13 mini use the smaller space with the timer off.
+        let distance = 49.0 + (app.frame.height <= 812 ? 8 : 12)
         let timer = app.buttons["Timer length"].frame
         let playButton = app.buttons["playButton"]
         var playLabel = "Play"
@@ -533,7 +672,7 @@ struct BinaryStarUITests {
             #expect(try await eventually { star.value as? String == starValue })
             #expect(try await eventually { playButton.label == playLabel })
             #expect(try await eventually {
-                abs(noiseSlider.frame.maxY - app.sliders["Right ear slider"].frame.maxY - distance) < 0.6
+                abs(noiseSlider.frame.maxY - toneSlider.frame.maxY - distance) < 0.6
             }, "The row is as tall as it always was")
             #expect(try await eventually { app.buttons["Timer length"].frame == timer }, "Nothing below it moves")
         }
@@ -567,7 +706,7 @@ struct BinaryStarUITests {
     func noiseMenuIsEasyToTapBetweenTheSliders(timerOn: Bool) async throws {
         try await launch(timerMinutes: timerOn ? 10 : 0, wake: timerOn, noiseLevel: 0)
         let menu = noiseMenu.frame
-        let above = app.sliders["Right ear slider"].frame
+        let above = toneSlider.frame
         let below = noiseSlider.frame
         #expect(menu.width >= 44 && menu.height >= 27.9)
         // In the compact layout, it takes 1 point of each slider's edge. The
@@ -588,17 +727,16 @@ struct BinaryStarUITests {
 
     /// At their far left, both sliders are right beside the menu.
     @Test func slidersStillDragFromBesideTheNoiseMenu() async throws {
-        try await launch(noiseLevel: 0)
-        let right = app.sliders["Right ear slider"]
-        right.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.1, thenDragTo: right.coordinate(withNormalizedOffset: CGVector(dx: -0.05, dy: 0.5)))
-        try #require(await eventually { right.value as? String == "40 hertz" })
+        try await launch(toneVolume: 0.1, noiseLevel: 0)
 
-        // Held by the edge that's closest to the menu.
-        for (slider, start, edge) in [(noiseSlider, "0%", 0.15), (right, "40 hertz", 0.85)] {
+        // Held by the edge that's closest to the menu. The tone slider's element also
+        // covers the text above it, so both are measured from that edge.
+        for (slider, start, edge, inset) in [(noiseSlider, "0%", 0.0, 4.65), (toneSlider, "10%", 1, -4.65)] {
             #expect(slider.value as? String == start)
-            slider.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: edge))
-                .press(forDuration: 0.1, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: edge)))
+            func point(_ x: Double) -> XCUICoordinate {
+                slider.coordinate(withNormalizedOffset: CGVector(dx: x, dy: edge)).withOffset(CGVector(dx: 0, dy: inset))
+            }
+            point(0.04).press(forDuration: 0.1, thenDragTo: point(0.6))
             #expect(try await eventually { slider.value as? String != start }, "\(slider) moved")
             #expect(!choice(.surf).exists, "The menu stayed closed")
         }
@@ -803,7 +941,8 @@ struct BinaryStarUITests {
         #expect(app.images["Left ear, right ear, and combined waves"].frame == waves, "A long reading moves nothing below it")
         #expect(abs(beat.frame.midX - app.frame.midX) < 1)
         #expect(star.isHittable)
-        #expect(star.frame.width >= 44 && star.frame.height >= 44)
+        // Frames at a fraction of a point come with tiny rounding errors.
+        #expect(star.frame.width >= 43.999 && star.frame.height >= 43.999)
         #expect(abs(app.frame.maxX - star.frame.maxX - 8) < 1)
     }
 
@@ -1036,7 +1175,8 @@ struct BinaryStarUITests {
         #expect(abs(layersButton.frame.minX - 8) < 1 && abs(app.frame.maxX - star.frame.maxX - 8) < 1)
         #expect(abs(layersButton.frame.midY - star.frame.midY) < 0.6)
         for button in [layersButton, star] {
-            #expect(button.isHittable && button.frame.width >= 44 && button.frame.height >= 44)
+            // Frames at a fraction of a point come with tiny rounding errors.
+            #expect(button.isHittable && button.frame.width >= 43.999 && button.frame.height >= 43.999)
         }
         try await openLayers()
         try await closeSheet()

@@ -15,6 +15,10 @@ nonisolated struct Settings: Equatable, Sendable {
     }
     var secondPair = ExtraPair()
     var thirdPair = ExtraPair()
+    /// How loud all the tones are together, from 0.1 to 1.
+    var toneVolume = 1.0 {
+        didSet { toneVolume = Self.allowedToneVolume(toneVolume) }
+    }
     /// 0 to 1.
     var noiseLevel = 0.2 {
         didSet { noiseLevel = min(max(noiseLevel, 0), 1) }
@@ -28,6 +32,13 @@ nonisolated struct Settings: Equatable, Sendable {
     /// Whether timed sessions begin with an ease-in. Kept while the timer is off,
     /// when it does nothing.
     var easesIn = false
+
+    /// The top is the most there is, so the tones can't be turned up until they clip.
+    static let toneVolumeRange = 0.1...1.0
+
+    static func allowedToneVolume(_ value: Double) -> Double {
+        min(max(value, toneVolumeRange.lowerBound), toneVolumeRange.upperBound)
+    }
 
     static let timerOptions = [0, 10, 20, 30, 45, 60]
 
@@ -47,6 +58,7 @@ nonisolated extension Settings {
     private enum Key {
         static let leftFrequency = "leftFrequency"
         static let rightFrequency = "rightFrequency"
+        static let toneVolume = "toneVolume"
         static let noiseLevel = "noiseLevel"
         static let noiseType = "noiseType"
         static let timerMinutes = "timerMinutes"
@@ -71,6 +83,8 @@ nonisolated extension Settings {
         update(&rightFrequency, from: Key.rightFrequency)
         secondPair = Self.extraPair(Key.secondPair, in: defaults)
         thirdPair = Self.extraPair(Key.thirdPair, in: defaults)
+        // An initializer doesn't run `didSet` when it sets a property directly.
+        toneVolume = Self.allowedToneVolume(Self.number(Key.toneVolume, in: defaults) ?? toneVolume)
         update(&noiseLevel, from: Key.noiseLevel)
         noiseType = NoiseType(rawValue: UInt8(clamping: defaults.integer(forKey: Key.noiseType))) ?? .pink
         timerMinutes = defaults.integer(forKey: Key.timerMinutes)
@@ -83,6 +97,7 @@ nonisolated extension Settings {
         defaults.set(rightFrequency, forKey: Key.rightFrequency)
         Self.save(secondPair, as: Key.secondPair, to: defaults)
         Self.save(thirdPair, as: Key.thirdPair, to: defaults)
+        defaults.set(toneVolume, forKey: Key.toneVolume)
         defaults.set(noiseLevel, forKey: Key.noiseLevel)
         defaults.set(Int(noiseType.rawValue), forKey: Key.noiseType)
         defaults.set(timerMinutes, forKey: Key.timerMinutes)

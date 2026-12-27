@@ -5,7 +5,8 @@
 
 /// The sound behind the tones. The cases are in the order the menu shows them.
 ///
-/// The numbers are stored in settings and favorites, so they must never change.
+/// The numbers are stored in settings and favorites, so they can't change once the
+/// app has been released.
 /// Pink is 0 because a missing setting reads as 0.
 nonisolated enum NoiseType: UInt8, Sendable, CaseIterable, Codable {
     case white = 1

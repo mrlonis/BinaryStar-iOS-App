@@ -6,6 +6,8 @@
 import SwiftUI
 
 /// The left, right, and combined waves, drawn from edge to edge.
+///
+/// Each has a label above it, unless there isn't enough height for that.
 struct WaveDisplay: View {
     let traces: WaveTraces
     let isPlaying: Bool
@@ -18,16 +20,11 @@ struct WaveDisplay: View {
         let isMoving = isPlaying && !reduceMotion && scenePhase == .active
         TimelineView(.animation(minimumInterval: 1 / 30, paused: !isMoving)) { timeline in
             let scroll = scroller.scroll(at: timeline.date, isMoving: isMoving, showing: traces)
-            GrowingStack(spacing: 6) {
-                trace("Left ear", color: .leftEar, heights: 26...38) { context, size in
-                    drawTone(cycles: traces.leftCycles, phase: scroll.left, color: .leftEar, in: context, size: size)
-                }
-                trace("Right ear", color: .rightEar, heights: 26...38) { context, size in
-                    drawTone(cycles: traces.rightCycles, phase: scroll.right, color: .rightEar, in: context, size: size)
-                }
-                trace("Combined, one second", color: .beat, heights: 44...80) { context, size in
-                    drawCombined(scroll, in: context, size: size)
-                }
+            // The layout decides, in one pass. Deciding with state instead would
+            // flicker: hiding the labels makes the room to show them again.
+            ViewThatFits(in: .vertical) {
+                waves(scroll, labeled: true)
+                waves(scroll, labeled: false)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -36,18 +33,34 @@ struct WaveDisplay: View {
         .accessibilityAddTraits(.isImage)
     }
 
+    private func waves(_ scroll: WaveScroll, labeled: Bool) -> some View {
+        GrowingStack(spacing: 6) {
+            trace(labeled ? "Left ear" : nil, color: .leftEar, heights: 26...38) { context, size in
+                drawTone(cycles: traces.leftCycles, phase: scroll.left, color: .leftEar, in: context, size: size)
+            }
+            trace(labeled ? "Right ear" : nil, color: .rightEar, heights: 26...38) { context, size in
+                drawTone(cycles: traces.rightCycles, phase: scroll.right, color: .rightEar, in: context, size: size)
+            }
+            trace(labeled ? "Combined, one second" : nil, color: .beat, heights: 44...80) { context, size in
+                drawCombined(scroll, in: context, size: size)
+            }
+        }
+    }
+
     private func trace(
-        _ title: String,
+        _ title: String?,
         color: Color,
         heights: ClosedRange<CGFloat>,
         draw: @escaping (GraphicsContext, CGSize) -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.footnote)
-                .foregroundStyle(color)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, ContentView.margin)
+            if let title {
+                Text(title)
+                    .font(.footnote)
+                    .foregroundStyle(color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, ContentView.margin)
+            }
             Canvas { context, size in draw(context, size) }
                 .frame(minHeight: heights.lowerBound, maxHeight: heights.upperBound)
         }

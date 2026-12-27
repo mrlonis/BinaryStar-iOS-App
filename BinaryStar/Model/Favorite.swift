@@ -14,17 +14,27 @@ nonisolated struct Sound: Sendable {
     let right: Double
     /// The second and third pairs that are on, in order. Often empty.
     let extraPairs: [TonePair]
+    /// 0.1 to 1, in whole percents.
+    let toneVolume: Double
     /// 0 to 1, in whole percents.
     let noiseLevel: Double
     /// Always pink at 0%, where the type can't be heard and so makes no difference.
     let noiseType: NoiseType
 
-    init(left: Double, right: Double, noiseLevel: Double, noiseType: NoiseType, extraPairs: [TonePair] = []) {
+    init(
+        left: Double, right: Double, toneVolume: Double = 1, noiseLevel: Double, noiseType: NoiseType,
+        extraPairs: [TonePair] = []
+    ) {
         self.left = Frequency.allowed(left)
         self.right = Frequency.allowed(right)
         self.extraPairs = extraPairs.prefix(ExtraPair.Position.allCases.count).map(\.allowed)
-        self.noiseLevel = (min(max(noiseLevel, 0), 1) * 100).rounded() / 100
+        self.toneVolume = Self.wholePercents(Settings.allowedToneVolume(toneVolume))
+        self.noiseLevel = Self.wholePercents(min(max(noiseLevel, 0), 1))
         self.noiseType = self.noiseLevel > 0 ? noiseType : .pink
+    }
+
+    private static func wholePercents(_ value: Double) -> Double {
+        (value * 100).rounded() / 100
     }
 
     /// Every pair, starting with the one on the main screen.
@@ -32,15 +42,19 @@ nonisolated struct Sound: Sendable {
 
     // MARK: - Text
 
-    /// Such as "Ocean surf 20%", or "Noise 0%".
-    var noiseText: String {
-        let percent = noiseLevel.formatted(.percent.precision(.fractionLength(0)))
-        return "\(noiseLevel > 0 ? noiseType.shortName : "Noise") \(percent)"
+    private var isFullVolume: Bool { toneVolume == 1 }
+
+    /// Such as "Tones 60% · Ocean surf 20%". The tones are left out at full
+    /// volume, which leaves "Ocean surf 20%", or "Noise 0%".
+    var levelText: String {
+        func percent(_ value: Double) -> String { value.formatted(.percent.precision(.fractionLength(0))) }
+        let noise = "\(noiseLevel > 0 ? noiseType.shortName : "Noise") \(percent(noiseLevel))"
+        return isFullVolume ? noise : "Tones \(percent(toneVolume)) · \(noise)"
     }
-    /// Such as "Left 200 · Right 206 · Pink 20%". With extra pairs, each pair
-    /// gets its own line, and the noise gets the last one.
+    /// Such as "Left 200 · Right 206 · Tones 60% · Pink 20%". With extra pairs,
+    /// each pair gets its own line, and the levels share the last one.
     var text: String {
-        (pairs.map(\.text) + [noiseText]).joined(separator: extraPairs.isEmpty ? " · " : "\n")
+        (pairs.map(\.text) + [levelText]).joined(separator: extraPairs.isEmpty ? " · " : "\n")
     }
 
     /// Such as "6 Hz".
@@ -50,8 +64,10 @@ nonisolated struct Sound: Sendable {
     var spokenText: String {
         let names = [""] + ExtraPair.Position.allCases.map { "\($0.name.lowercased()) " }
         let tones = zip(names, pairs).map { "\($0)\($1.spokenText)" }
-        let noise = noiseLevel > 0 ? noiseType.name.lowercased() : "noise"
-        return (tones + ["\(noise) \(Int((noiseLevel * 100).rounded())) percent"]).joined(separator: ", ")
+        func percent(_ value: Double) -> String { "\(Int((value * 100).rounded())) percent" }
+        let volume = isFullVolume ? [] : ["tones \(percent(toneVolume))"]
+        let noise = "\(noiseLevel > 0 ? noiseType.name.lowercased() : "noise") \(percent(noiseLevel))"
+        return (tones + volume + [noise]).joined(separator: ", ")
     }
 
     var spokenBeatText: String { beats.spokenText }
@@ -63,6 +79,7 @@ nonisolated extension Sound: Equatable {
     /// The extra pairs may be in either order, because every pair is equally loud.
     static func == (sound: Sound, other: Sound) -> Bool {
         sound.left == other.left && sound.right == other.right
+            && sound.toneVolume == other.toneVolume
             && sound.noiseLevel == other.noiseLevel && sound.noiseType == other.noiseType
             // There are at most two, so the only other order is the reverse.
             && (sound.extraPairs == other.extraPairs || sound.extraPairs == other.extraPairs.reversed())
@@ -70,34 +87,18 @@ nonisolated extension Sound: Equatable {
 }
 
 nonisolated extension Sound: Codable {
-    private enum CodingKeys: CodingKey {
-        case left, right, noiseLevel, noiseType, extraPairs
-    }
-
-    /// Goes through the usual initializer, so that stored values are corrected too.
+    /// Every value is required. Going through the usual initializer corrects any
+    /// that are out of range.
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             left: try values.decode(Double.self, forKey: .left),
             right: try values.decode(Double.self, forKey: .right),
+            toneVolume: try values.decode(Double.self, forKey: .toneVolume),
             noiseLevel: try values.decode(Double.self, forKey: .noiseLevel),
-            // Favorites from before there was a choice have no type, and were pink.
-            // An unknown type shouldn't lose the rest of the favorite either.
-            noiseType: (try? values.decode(NoiseType.self, forKey: .noiseType)) ?? .pink,
-            // Unlike the noise, a missing pair would leave a different beat, so a
-            // favorite with an unreadable one is no use.
-            extraPairs: try values.decodeIfPresent([TonePair].self, forKey: .extraPairs) ?? []
+            noiseType: try values.decode(NoiseType.self, forKey: .noiseType),
+            extraPairs: try values.decode([TonePair].self, forKey: .extraPairs)
         )
-    }
-
-    /// Leaves out the extra pairs if there are none, as before they existed.
-    func encode(to encoder: any Encoder) throws {
-        var values = encoder.container(keyedBy: CodingKeys.self)
-        try values.encode(left, forKey: .left)
-        try values.encode(right, forKey: .right)
-        try values.encode(noiseLevel, forKey: .noiseLevel)
-        try values.encode(noiseType, forKey: .noiseType)
-        if !extraPairs.isEmpty { try values.encode(extraPairs, forKey: .extraPairs) }
     }
 }
 
@@ -118,8 +119,8 @@ nonisolated extension Settings {
     var sound: Sound {
         get {
             Sound(
-                left: leftFrequency, right: rightFrequency, noiseLevel: noiseLevel, noiseType: noiseType,
-                extraPairs: extraTones
+                left: leftFrequency, right: rightFrequency, toneVolume: toneVolume, noiseLevel: noiseLevel,
+                noiseType: noiseType, extraPairs: extraTones
             )
         }
         set {
@@ -130,6 +131,7 @@ nonisolated extension Settings {
                     ? ExtraPair(newValue.extraPairs[index], isOn: true)
                     : self[position].switched(on: false)
             }
+            toneVolume = newValue.toneVolume
             noiseLevel = newValue.noiseLevel
             if newValue.noiseLevel > 0 { noiseType = newValue.noiseType }
         }

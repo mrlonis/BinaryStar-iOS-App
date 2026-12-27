@@ -62,7 +62,10 @@ struct GrowingStack: Layout {
             available += compact.extraHeight
         }
 
-        let room = zip(heights(offering: .infinity), natural).map { $0 - $1 }
+        // A row that has shrunk can grow from there all the way to its full height.
+        // One that can only shrink stays small, even if there's height to spare.
+        let full = heights(offering: .infinity)
+        let room = natural.indices.map { full[$0] > natural[$0] ? full[$0] - start[$0] : 0 }
         let totalRoom = room.reduce(0, +)
         let spare = max(available - total(start, spacing: spacing), 0)
         let growth = totalRoom > 0 ? min(spare / totalRoom, 1) : 0
