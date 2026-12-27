@@ -793,7 +793,7 @@ struct BinaryStarUITests {
         try await flip("Third")
         #expect(try await eventually { slider.exists && slider.value as? String == chosen })
         try await closeSheet()
-        #expect(layersButton.value as? String == "2 extra pairs on")
+        #expect(layersButton.value as? String == "2 extra pairs on, some tones too close", "Both have 300 in the left ear")
         #expect(app.buttons["playButton"].label == "Pause", "It never stopped")
         let timeLeft = app.staticTexts["Time left"]
         #expect(timeLeft.label.hasPrefix("9 minutes") && timeLeft.label != "9 minutes, 59 seconds left", "The timer carried on")
@@ -934,7 +934,8 @@ struct BinaryStarUITests {
     @Test func largestTextSizeReachesEveryLayer() async throws {
         let ears = ["Second pair, left ear", "Second pair, right ear", "Third pair, left ear", "Third pair, right ear"]
         let texts = ears.map { "\($0) readout" } + [
-            "First pair, left 200 hertz, right 206 hertz, 6 hertz beat", "Second pair switch", "Second pair hint", "Third pair switch",
+            "First pair, left 200 hertz, right 206 hertz, 6 hertz beat", "Second pair switch", "Second pair hint", "Second pair move",
+            "Third pair switch",
             "Every pair plays at the same volume. The waves on the main screen show the first pair.",
         ]
         let controls = ears.flatMap { ["\($0) minus", "\($0) plus", "\($0) slider"] }
@@ -975,6 +976,211 @@ struct BinaryStarUITests {
     /// With 45 minutes, for the reason given in `passesTheAccessibilityAudit`.
     @Test func threeBeatsPassTheAccessibilityAudit() async throws {
         try await launch(timerMinutes: 45, extraPairs: Self.differentPairs)
+        let problems = try await auditProblems()
+        #expect(problems.isEmpty, "\(problems.map(\.description).joined(separator: "\n"))")
+    }
+
+    // MARK: - Tones that are too close
+
+    private func hint(_ name: String) -> XCUIElement { app.staticTexts["\(name) pair hint"] }
+    private func moveButton(_ name: String) -> XCUIElement { app.buttons["\(name) pair move"] }
+
+    /// Whether a pair in the Layers sheet has these values and no warning.
+    private func isClear(_ name: String, left: String, right: String) -> Bool {
+        app.buttons["\(name) pair, left ear readout"].label == "\(name) pair, left ear, \(left) hertz"
+            && app.buttons["\(name) pair, right ear readout"].label == "\(name) pair, right ear, \(right) hertz"
+            && !hint(name).exists && !moveButton(name).exists
+    }
+
+    /// The warning has a list row of its own, but looks like part of the one above.
+    /// The space is 12 points on iOS 18. Later sliders reach about 5 points into it.
+    private var isHintInPlace: Bool {
+        (6...12.5).contains(hint("Second").frame.minY - app.sliders["Second pair, right ear slider"].frame.maxY)
+    }
+
+    @Test func movingAPairToAClearSpot() async throws {
+        try await launch(extraPairs: [(300, 306)])
+        #expect(layersButton.label == "Layers" && layersButton.value as? String == "1 extra pair on")
+        try await type("210", into: app.buttons["Left ear readout"])
+        #expect(try await eventually { layersButton.value as? String == "1 extra pair on, some tones too close" })
+        #expect(layersButton.label == "Layers")
+
+        try await openLayers()
+        #expect(hint("Second").exists && isHintInPlace)
+        #expect(moveButton("Second").label == "Move second pair to a clear spot")
+        #expect(!hint("Third").exists && !moveButton("Third").exists)
+        keepScreenshot("Layers with a warning")
+        moveButton("Second").tap()
+        #expect(try await eventually { isClear("Second", left: "310", right: "316") })
+        #expect(pairSwitch("Second").value as? String == "On, 6 hertz beat")
+        #expect(pairSwitch("Third").value as? String == "Off")
+        keepScreenshot("Layers after a move")
+        try await closeSheet()
+        #expect(layersButton.value as? String == "1 extra pair on")
+        #expect(app.buttons["Left ear readout"].label == "Left ear, 210 hertz", "The first pair stays")
+        #expect(app.buttons["Right ear readout"].label == "Right ear, 206 hertz")
+        #expect(app.buttons["playButton"].label == "Play", "Nothing starts playing")
+    }
+
+    @Test func movingAPairWhilePlayingChangesNothingElse() async throws {
+        try await launch(timerMinutes: 10, extraPairs: [(300, 306), (210, 216)])
+        let timeLeft = app.staticTexts["Time left"]
+        /// Such as 53, from "9 minutes, 53 seconds left".
+        func seconds() -> Int? {
+            guard timeLeft.exists, timeLeft.label.hasPrefix("9 minutes, ") else { return nil }
+            return timeLeft.label.split(separator: " ").dropFirst(2).first.flatMap { Int($0) }
+        }
+        app.buttons["playButton"].tap()
+        // Long enough that a timer that starts again would show more than this.
+        try #require(await eventually(within: 15) { seconds().map { $0 <= 52 } ?? false })
+        let before = try #require(seconds())
+        try await openLayers()
+        // All of it, because a tap at the edge of the screen can get lost.
+        #expect(try await swipeUpUntil { moveButton("Third").exists && moveButton("Third").frame.maxY < app.frame.maxY - 40 })
+        try await waitUntilStill(moveButton("Third"))
+        moveButton("Third").tap()
+        #expect(try await eventually { isClear("Third", left: "100", right: "106") })
+        try await closeSheet()
+        #expect(try #require(seconds()) < before, "The timer carried on")
+        #expect(app.buttons["playButton"].label == "Pause", "It never stopped")
+        #expect(layersButton.value as? String == "2 extra pairs on")
+        #expect(noiseMenu.value as? String == "Pink noise" && noiseSlider.value as? String == "20%")
+    }
+
+    @Test func aPairWithNoClearSpotOffersNoMove() async throws {
+        try await launch(first: (100, 1_000), extraPairs: [(40, 1_000)])
+        #expect(layersButton.value as? String == "1 extra pair on, some tones too close")
+        try await openLayers()
+        #expect(hint("Second").exists && !moveButton("Second").exists)
+    }
+
+    /// Several buttons are right above it, and it looks smaller than what responds to a tap.
+    @Test func theMoveButtonIsEasyToTapAndMindsItsOwnBusiness() async throws {
+        try await launch(extraPairs: [(210, 216)])
+        try await openLayers()
+        app.buttons["Second pair, right ear plus"].tap()
+        app.buttons["Second pair, left ear minus"].tap()
+        #expect(try await eventually { app.buttons["Second pair, left ear readout"].label == "Second pair, left ear, 209.5 hertz" })
+        #expect(app.buttons["Second pair, right ear readout"].label == "Second pair, right ear, 216.5 hertz")
+        hint("Second").tap()
+        try await Task.sleep(for: .seconds(1))
+        #expect(moveButton("Second").exists && hint("Second").exists, "Nothing else moves the pair")
+
+        let area = moveButton("Second").frame
+        #expect(area.width >= 44 && area.height >= 43.9)
+        #expect(area.minY >= hint("Second").frame.maxY - 0.1)
+        // Its very top and bottom work too, from the same start each time.
+        for y in [area.minY + 1, area.maxY - 1] {
+            try await type("209.5", into: app.buttons["Second pair, left ear readout"])
+            try await type("216.5", into: app.buttons["Second pair, right ear readout"])
+            try #require(await eventually { moveButton("Second").exists && moveButton("Second").isHittable })
+            try await waitUntilStill(moveButton("Second"))
+            #expect(abs(moveButton("Second").frame.minY - area.minY) < 1)
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: area.midX, dy: y)).tap()
+            #expect(try await eventually { isClear("Second", left: "300", right: "307") })
+            #expect(!app.alerts.firstMatch.exists)
+            try await Task.sleep(for: .milliseconds(500))
+        }
+    }
+
+    /// The warning's row comes and goes below the slider during a single drag.
+    @Test func draggingThroughAClashIsNeverInterrupted() async throws {
+        try await launch(extraPairs: [(300, 306)])
+        try await openLayers()
+        let slider = app.sliders["Second pair, left ear slider"]
+        func drag(from start: Double, to end: Double) async throws {
+            slider.coordinate(withNormalizedOffset: CGVector(dx: start, dy: 0.5)).press(
+                forDuration: 0.1, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: end, dy: 0.5)),
+                withVelocity: .slow, thenHoldForDuration: 0.1
+            )
+            // XCTest drops a tap that comes too soon after a drag.
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        // From 300 to about 80, past the first pair's 200.
+        try await drag(from: 0.62, to: 0.23)
+        let low = try #require((slider.value as? String)?.split(separator: " ").first.flatMap { Double($0) })
+        #expect(low < 100 && !hint("Second").exists, "It went all the way, to \(low)")
+        try await drag(from: 0.24, to: 0.5)
+        let middle = try #require((slider.value as? String)?.split(separator: " ").first.flatMap { Double($0) })
+        #expect((150...260).contains(middle) && hint("Second").exists && isHintInPlace, "It stopped at \(middle)")
+    }
+
+    /// Compares the whole screen, with and without the sign. The beat is the same in both.
+    @Test(arguments: [false, true])
+    func theSignMovesNothingOnTheMainScreen(timerOn: Bool) async throws {
+        func screen(_ pair: (Double, Double), layersValue: String) async throws -> [(name: String, frame: CGRect)] {
+            try await launch(timerMinutes: timerOn ? 10 : 0, wake: timerOn, extraPairs: [pair])
+            // Where space is tight, the rows move closer together just after launch.
+            try await waitUntilStill(timerOn ? app.staticTexts["Timer explanation"] : app.buttons["Timer length"])
+            #expect(layersButton.isHittable && layersButton.value as? String == layersValue)
+            keepScreenshot("Main screen, \(layersValue)\(timerOn ? ", timer on" : "")")
+            func flatten(_ element: any XCUIElementSnapshot) -> [(name: String, frame: CGRect)] {
+                [("\(element.elementType.rawValue) \(element.identifier) \(element.label)", element.frame)]
+                    + element.children.flatMap(flatten)
+            }
+            return flatten(try app.snapshot())
+        }
+        let without = try await screen((300, 306), layersValue: "1 extra pair on")
+        if !timerOn { try await expectNoScrolling() }
+        let with = try await screen((210, 216), layersValue: "1 extra pair on, some tones too close")
+        if !timerOn { try await expectNoScrolling() }
+
+        #expect(with.map(\.name) == without.map(\.name), "The sign has no element of its own")
+        for name in ["layersButton", "favoritesButton", "Beat", "Left ear slider", "Noise slider", "Timer length", "playButton"] {
+            #expect(with.contains { $0.name.contains(name) }, "\(name) is among them")
+        }
+        for (new, old) in zip(with, without) {
+            // Far less than a pixel, because the frames come with rounding errors.
+            let isSame = [(new.frame.minX, old.frame.minX), (new.frame.minY, old.frame.minY),
+                          (new.frame.width, old.frame.width), (new.frame.height, old.frame.height)]
+                .allSatisfy { abs($0 - $1) < 0.01 }
+            #expect(isSame, "\(old.name) \(old.frame) became \(new.frame)")
+        }
+    }
+
+    /// Also takes pictures, to check by eye that the sign is readable and touches no text.
+    /// `bothButtonsAreEasyToTapBesideTheLongestBeats` takes the others with the longest beats.
+    @Test(arguments: [false, true])
+    func largestTextSizeKeepsTheSignAndTheMoveButtonWhole(longestBeats: Bool) async throws {
+        try await launch(
+            first: longestBeats ? (40, 999.5) : (200, 206), extraPairs: longestBeats ? Self.longestPairs : [(210, 220)],
+            Self.largestTextSize
+        )
+        #expect((layersButton.value as? String)?.hasSuffix("some tones too close") == true)
+        #expect(layersButton.isHittable && layersButton.frame.maxY <= beat.frame.minY)
+        keepScreenshot("Sign, largest text\(longestBeats ? ", longest beats" : "")")
+        guard !longestBeats else { return }
+
+        try await openLayers()
+        let button = moveButton("Second")
+        // Drags along the edge, where there are no controls to move by accident.
+        for _ in 0..<8 where !button.exists || button.frame.maxY > app.frame.maxY - 40 {
+            scrollDown()
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        try await waitUntilStill(button)
+        keepScreenshot("Layers, largest text, move button")
+        #expect(button.frame.minY >= hint("Second").frame.maxY - 0.1, "It covers none of the warning")
+        #expect(button.frame.minX >= 0 && button.frame.maxX <= app.frame.maxX)
+        button.tap()
+        #expect(try await eventually { !button.exists && !hint("Second").exists })
+    }
+
+    /// Leaves out the check that text can grow, as `layersPassTheAccessibilityAudit` does.
+    @Test func aWarningPassesTheAccessibilityAudit() async throws {
+        try await launch(extraPairs: [(210, 216)])
+        try await openLayers()
+        #expect(hint("Second").exists && moveButton("Second").exists)
+        let problems = try auditIssues().filter { !isFalseAlarm($0) && $0.auditType != .dynamicType }.map { issue in
+            "\(issue.detailedDescription) [\(issue.element.map { "\($0) \($0.frame)" } ?? "no element")]"
+        }
+        #expect(problems.isEmpty, "\(problems.joined(separator: "\n"))")
+    }
+
+    /// With 45 minutes, for the reason given in `passesTheAccessibilityAudit`.
+    @Test func theSignPassesTheAccessibilityAudit() async throws {
+        try await launch(timerMinutes: 45, extraPairs: [(210, 216)])
+        #expect(layersButton.value as? String == "1 extra pair on, some tones too close")
         let problems = try await auditProblems()
         #expect(problems.isEmpty, "\(problems.map(\.description).joined(separator: "\n"))")
     }
