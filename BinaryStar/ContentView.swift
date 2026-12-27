@@ -62,7 +62,11 @@ struct ContentView: View {
             LayersSheet(player: player)
         }
         // Catches anything that changed while the app was suspended.
-        .onChange(of: scenePhase) { if scenePhase == .active { player.refreshHints() } }
+        .onChange(of: scenePhase) {
+            guard scenePhase == .active else { return }
+            player.refreshHints()
+            player.refreshHealthPermission()
+        }
     }
 
     /// The waves grow into spare height. When even the smallest waves don't

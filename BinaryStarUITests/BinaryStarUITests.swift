@@ -128,6 +128,7 @@ struct BinaryStarUITests {
             "-noiseLevel", "\(noiseLevel)", "-noiseType", "\(noise.rawValue)",
             "-timerMinutes", "\(timerMinutes)", "-customTimerMinutes", "0", "-timerEnding", wake ? "1" : "0", "-easesIn", easesIn ? "YES" : "NO",
             "-startsWithBell", startsWithBell ? "YES" : "NO", "-endsWithBell", endsWithBell ? "YES" : "NO", "-bellSound", "\(bellSound)",
+            "-savesToHealth", "NO",
             "-favorites", try SavedFavorite.launchArgument(for: favorites),
         ] + pairArguments + extraArguments
         app.launch()
@@ -478,6 +479,16 @@ struct BinaryStarUITests {
         #expect(app.buttons["playButton"].label == "Play", "Nothing starts playing")
     }
 
+    /// Only looks at it, because a tap would ask for permission to use the real Health app.
+    @Test func theTimerMenuHasTheHealthSwitch() async throws {
+        try await launch()
+        try await openTimerMenu()
+        let healthSwitch = app.buttons["Save to Apple Health"]
+        try await revealInTimerMenu(healthSwitch)
+        #expect(healthSwitch.label == "Save to Apple Health")
+        #expect(healthSwitch.isEnabled && !healthSwitch.isSelected, "It isn't dimmed without a timer")
+    }
+
     /// All of it responds to a tap, as the plain picker did.
     @Test func theTimerMenuOpensFromItsCorners() async throws {
         try await launch(timerMinutes: 10)
@@ -577,7 +588,13 @@ struct BinaryStarUITests {
         for bell in [startBellSwitch, endBellSwitch, bellSoundMenu] {
             #expect(bell.isHittable && bell.frame.minX >= 0 && bell.frame.maxX <= app.frame.maxX && bell.frame.maxY <= app.frame.maxY)
         }
-        try #require(easeInSwitch.isHittable, "Still in view")
+        // Getting to the bells can scroll it out of view.
+        for _ in 0..<4 where !easeInSwitch.isHittable {
+            app.swipeDown()
+            _ = try await eventually(within: 1) { easeInSwitch.isHittable }
+        }
+        try #require(easeInSwitch.isHittable)
+        try await waitUntilStill(easeInSwitch)
         try await tapInTimerMenu(easeInSwitch)
         #expect(try await swipeUpUntil { explanation.exists && explanation.label.hasPrefix("Eases in from 12 Hz over 2.5 minutes.") })
     }

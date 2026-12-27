@@ -43,6 +43,8 @@ nonisolated struct Settings: Equatable, Sendable {
     var startsWithBell = false
     var endsWithBell = false
     var bellSound = BellSound.singingBowl
+    /// Whether listening time is saved to Apple Health.
+    var savesToHealth = false
 
     /// The top is the most there is, so the tones can't be turned up until they clip.
     static let toneVolumeRange = 0.1...1.0
@@ -94,6 +96,7 @@ nonisolated extension Settings {
         static let startsWithBell = "startsWithBell"
         static let endsWithBell = "endsWithBell"
         static let bellSound = "bellSound"
+        static let savesToHealth = "savesToHealth"
         static let secondPair = PairKeys(isOn: "secondPairIsOn", left: "secondPairLeft", right: "secondPairRight")
         static let thirdPair = PairKeys(isOn: "thirdPairIsOn", left: "thirdPairLeft", right: "thirdPairRight")
     }
@@ -130,6 +133,7 @@ nonisolated extension Settings {
         startsWithBell = defaults.bool(forKey: Key.startsWithBell)
         endsWithBell = defaults.bool(forKey: Key.endsWithBell)
         bellSound = BellSound(rawValue: UInt8(clamping: defaults.integer(forKey: Key.bellSound))) ?? .singingBowl
+        savesToHealth = defaults.bool(forKey: Key.savesToHealth)
     }
 
     func save(to defaults: UserDefaults) {
@@ -147,6 +151,7 @@ nonisolated extension Settings {
         defaults.set(startsWithBell, forKey: Key.startsWithBell)
         defaults.set(endsWithBell, forKey: Key.endsWithBell)
         defaults.set(Int(bellSound.rawValue), forKey: Key.bellSound)
+        defaults.set(savesToHealth, forKey: Key.savesToHealth)
     }
 
     /// Off and never set, unless both frequencies are there.

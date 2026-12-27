@@ -12,14 +12,21 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct PlayerTests {
+    /// Moves only when a test moves it.
+    private final class Clock {
+        var now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    }
+
     private let player: Player
+    private let health = FakeHealth(permission: .allowed)
+    private let clock = Clock()
 
     init() throws {
         // Separate storage, so tests never touch the app's own settings.
         let name = "PlayerTests"
         let defaults = try #require(UserDefaults(suiteName: name))
         defaults.removePersistentDomain(forName: name)
-        player = Player(defaults: defaults)
+        player = Player(defaults: defaults, health: health, now: { [clock] in clock.now })
     }
 
     private func eventually(within seconds: Double = 10, _ condition: () -> Bool) async throws -> Bool {
@@ -562,5 +569,88 @@ struct PlayerTests {
         player.handle(.mediaServicesReset)
         #expect(try await eventually(within: 3) { !player.isPlaying })
         try await expectAFullNewSession()
+    }
+
+    // MARK: - Apple Health
+
+    /// Lets the clock run while the sound plays, and returns that stretch.
+    @discardableResult
+    private func listen(for seconds: TimeInterval) -> DateInterval {
+        let start = clock.now
+        clock.now += seconds
+        return DateInterval(start: start, end: clock.now)
+    }
+
+    /// Waits long enough for one entry too many to show up.
+    private func expectSaved(_ expected: [DateInterval]) async throws {
+        _ = try await eventually(within: 3) { health.saved.count >= expected.count }
+        try await Task.sleep(for: .seconds(1))
+        #expect(health.saved == expected)
+        #expect(health.requestCount == 0, "Playing never asks for permission")
+    }
+
+    @Test func aStretchOfListeningIsSavedOnce() async throws {
+        try await expectAudio { player.play() }
+        let stretch = listen(for: 90)
+        // The switch counts when the sound stops, even for what came before.
+        player.settings.savesToHealth = true
+        player.pause()
+        clock.now += 300
+        player.pause()
+        try await expectSaved([stretch])
+    }
+
+    /// A negative length is a clock that was set back.
+    @Test(arguments: [(59.0, true), (90, false), (-3_600, true)])
+    func someStretchesAreNotSaved(seconds: Double, isOn: Bool) async throws {
+        player.settings.savesToHealth = true
+        try await expectAudio { player.play() }
+        clock.now += seconds
+        player.settings.savesToHealth = isOn
+        player.pause()
+        try await expectSaved([])
+    }
+
+    @Test func anInterruptionSplitsTheListeningInTwo() async throws {
+        player.settings.savesToHealth = true
+        try await expectAudio { player.play() }
+        let first = listen(for: 90)
+        player.handle(.interruptionBegan)
+        clock.now += 600
+        try await expectAudio { player.handle(.interruptionEnded(shouldResume: true)) }
+        let second = listen(for: 120)
+        player.pause()
+        try await expectSaved([first, second])
+    }
+
+    @Test func aNewEngineDoesNotSplitTheListening() async throws {
+        player.settings.savesToHealth = true
+        try await expectAudio { player.play() }
+        let start = clock.now
+        listen(for: 45)
+        try await expectAudio { player.handle(.engineConfigurationChanged) }
+        listen(for: 45)
+        player.pause()
+        try await expectSaved([DateInterval(start: start, end: clock.now)])
+    }
+
+    @Test func aTimerThatRunsOutSavesOnce() async throws {
+        player.settings.savesToHealth = true
+        player.settings.timerMinutes = 10
+        try await expectAudio(timer: 2) { player.play() }
+        let stretch = listen(for: 600)
+        try #require(await eventually(within: 5) { !player.isPlaying })
+        clock.now += 300
+        try await expectSaved([stretch])
+    }
+
+    @Test func pausingTheEndBellSavesOnce() async throws {
+        player.settings.savesToHealth = true
+        try await playToTheEndBell()
+        let stretch = listen(for: 605)
+        player.pause()
+        clock.now += 300
+        #expect(try await eventually(within: 3) { player.secondsRemaining == 600 }, "The session is over")
+        try await expectSaved([stretch])
     }
 }

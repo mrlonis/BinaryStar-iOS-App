@@ -32,7 +32,8 @@ struct TimerControl: View {
                     startsWithBell: $startsWithBell,
                     endsWithBell: $endsWithBell,
                     bellSound: $bellSound,
-                    choices: player.settings.timerChoices
+                    choices: player.settings.timerChoices,
+                    player: player
                 )
             }
             // Without this, the row stays too tall after going back to a smaller text size.
@@ -117,7 +118,7 @@ struct TimerControl: View {
 }
 
 /// Chooses the timer's length, from a list or by typing, whether a timed session
-/// eases in, and its bells.
+/// eases in, and its bells. It also holds the Apple Health switch, for now.
 ///
 /// A picker in the menu style can't hold a switch, so this is a menu that holds
 /// everything. While it's closed, it shows a picker like that as its label, only to look
@@ -130,6 +131,8 @@ struct TimerMenu: View {
     @Binding(projectedValue: .constant(.singingBowl)) var bellSound: BellSound
     /// The lengths to list, in minutes.
     var choices = Settings.timerOptions
+    /// For the Apple Health switch, which is left out without it.
+    var player: Player?
 
     @State private var isTyping = false
     @State private var typedText = ""
@@ -167,6 +170,10 @@ struct TimerMenu: View {
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("Bell sound")
             }
+            if let player, player.canSaveToHealth {
+                Divider()
+                SaveToHealthSwitch(player: player)
+            }
         } label: {
             Picker("Timer", selection: $minutes) {
                 ForEach(choices, id: \.self) { text(for: $0).tag($0) }
@@ -192,6 +199,7 @@ struct TimerMenu: View {
         } message: {
             Text("From \(Settings.timerRange.lowerBound) to \(Settings.timerRange.upperBound) minutes")
         }
+        .saveToHealthAlert(for: player)
     }
 
     private func text(for option: Int) -> some View {
