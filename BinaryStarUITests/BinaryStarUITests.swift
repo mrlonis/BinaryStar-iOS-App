@@ -128,6 +128,7 @@ struct BinaryStarUITests {
             "-noiseLevel", "\(noiseLevel)", "-noiseType", "\(noise.rawValue)",
             "-timerMinutes", "\(timerMinutes)", "-customTimerMinutes", "0", "-timerEnding", wake ? "1" : "0", "-easesIn", easesIn ? "YES" : "NO",
             "-startsWithBell", startsWithBell ? "YES" : "NO", "-endsWithBell", endsWithBell ? "YES" : "NO", "-bellSound", "\(bellSound)",
+            "-savesToHealth", "NO",
             "-favorites", try SavedFavorite.launchArgument(for: favorites),
         ] + pairArguments + extraArguments
         app.launch()
@@ -418,11 +419,13 @@ struct BinaryStarUITests {
 
     /// Scrolls the open menu, where it's taller than the screen.
     private func revealInTimerMenu(_ item: XCUIElement) async throws {
-        for _ in 0..<8 where !(item.exists && item.isHittable) {
-            app.swipeUp()
-            _ = try await eventually(within: 1) { item.exists && item.isHittable }
+        // A row can be tapped before all of it is showing.
+        func isShowing() -> Bool { item.exists && item.isHittable && app.frame.contains(item.frame) }
+        for _ in 0..<8 where !isShowing() {
+            if item.exists, item.frame.midY < app.frame.midY { app.swipeDown() } else { app.swipeUp() }
+            _ = try await eventually(within: 1, isShowing)
         }
-        try #require(item.exists && item.isHittable)
+        try #require(isShowing())
         try await waitUntilStill(item)
     }
 
@@ -476,6 +479,16 @@ struct BinaryStarUITests {
         try await openTimerMenu()
         #expect(try await openSounds() == ["Chime"], "It's kept too")
         #expect(app.buttons["playButton"].label == "Play", "Nothing starts playing")
+    }
+
+    /// Only looks at it, because a tap would ask for permission to use the real Health app.
+    @Test func theTimerMenuHasTheHealthSwitch() async throws {
+        try await launch()
+        try await openTimerMenu()
+        let healthSwitch = app.buttons["Save to Apple Health"]
+        try await revealInTimerMenu(healthSwitch)
+        #expect(healthSwitch.label == "Save to Apple Health")
+        #expect(healthSwitch.isEnabled && !healthSwitch.isSelected, "It isn't dimmed without a timer")
     }
 
     /// All of it responds to a tap, as the plain picker did.
@@ -572,12 +585,18 @@ struct BinaryStarUITests {
         #expect(frame.minX >= 0 && frame.maxX <= app.frame.maxX && frame.maxY <= app.frame.maxY)
         #expect(frame.height > 1.4 * oneLine, "It wraps instead of being cut off")
         // The bells are below it.
-        try await revealInTimerMenu(bellSoundMenu)
-        keepScreenshot("Timer menu, bells, largest text")
         for bell in [startBellSwitch, endBellSwitch, bellSoundMenu] {
+            try await revealInTimerMenu(bell)
             #expect(bell.isHittable && bell.frame.minX >= 0 && bell.frame.maxX <= app.frame.maxX && bell.frame.maxY <= app.frame.maxY)
         }
-        try #require(easeInSwitch.isHittable, "Still in view")
+        keepScreenshot("Timer menu, bells, largest text")
+        // Getting to the bells can scroll it out of view.
+        for _ in 0..<4 where !(easeInSwitch.exists && easeInSwitch.isHittable) {
+            app.swipeDown()
+            _ = try await eventually(within: 1) { easeInSwitch.exists && easeInSwitch.isHittable }
+        }
+        try #require(easeInSwitch.exists && easeInSwitch.isHittable)
+        try await waitUntilStill(easeInSwitch)
         try await tapInTimerMenu(easeInSwitch)
         #expect(try await swipeUpUntil { explanation.exists && explanation.label.hasPrefix("Eases in from 12 Hz over 2.5 minutes.") })
     }

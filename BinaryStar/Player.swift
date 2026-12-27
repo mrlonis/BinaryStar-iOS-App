@@ -5,6 +5,7 @@
 
 import AVFAudio
 import Observation
+import OSLog
 import UIKit
 
 /// Playback state for the interface, and the app's response to audio events.
@@ -27,6 +28,8 @@ final class Player {
     private(set) var isPlaying = false
     private(set) var errorMessage: String?
     private(set) var hints: [OutputHint] = []
+    /// Whether to explain that Apple Health doesn't allow saving.
+    var isShowingHealthAlert = false
 
     /// Rounded up, so the display reaches zero exactly at the end. Nil when the timer is off.
     private(set) var secondsRemaining: Int?
@@ -52,6 +55,11 @@ final class Player {
     @ObservationIgnored private let engine: AudioEngineHost
     @ObservationIgnored private var events: AudioSessionEvents?
     @ObservationIgnored private var nowPlaying: NowPlaying?
+    /// Nil on a device without Apple Health.
+    @ObservationIgnored private let health: (any MindfulMinutesStore)?
+    @ObservationIgnored private let now: () -> Date
+    /// When the current stretch of listening began. Nil unless playing.
+    @ObservationIgnored private var listeningStart: Date?
     /// How far `liveTones` have moved away from the settings.
     @ObservationIgnored private var beatAmounts = (wake: 0.0, easeIn: 0.0)
     @ObservationIgnored private var isOnLockScreen = false
@@ -59,10 +67,16 @@ final class Player {
     @ObservationIgnored private var progressTask: Task<Void, Never>?
     @ObservationIgnored private var nowPlayingTask: Task<Void, Never>?
 
-    init(defaults: UserDefaults = .standard) {
+    init(
+        defaults: UserDefaults = .standard,
+        health: (any MindfulMinutesStore)? = HealthStore(),
+        now: @escaping () -> Date = { .now }
+    ) {
         let settings = Settings(from: defaults)
         let controls = ToneControls(settings)
         self.defaults = defaults
+        self.health = health
+        self.now = now
         self.settings = settings
         self.controls = controls
         liveTones = settings.tones
@@ -98,6 +112,7 @@ final class Player {
         resumesAfterInterruption = false
         guard isPlaying else { return }
         isPlaying = false
+        endListening()
         let command = controls.send(.stop)
         progressTask?.cancel()
         updateNowPlaying()
@@ -131,6 +146,7 @@ final class Player {
             // The end bell was paused and has just gone silent, so this is a new session.
             if isTimeUp, !isFadingOut { restartTimer() }
             beatAmounts = isFadingOut ? controls.beatAmounts ?? beatAmounts : startingAmounts
+            listeningStart = now()
         }
         isPlaying = true
         let command = controls.send(.play)
@@ -166,6 +182,7 @@ final class Player {
             return
         }
         isPlaying = false
+        endListening()
         controls.send(.cut)
         progressTask?.cancel()
         refreshProgress()
@@ -204,6 +221,7 @@ final class Player {
 
     private func finishSession() {
         isPlaying = false
+        endListening()
         resumesAfterInterruption = false
         progressTask?.cancel()
         controls.send(.cut)
@@ -245,6 +263,61 @@ final class Player {
             settings.ending.wakeAmount(remaining: remaining),
             settings.easesIn ? EaseIn.amount(sessionLength: controls.timer.length, remaining: remaining) : 0
         )
+    }
+
+    // MARK: - Apple Health
+
+    private static let shortestListening: TimeInterval = 60
+
+    var canSaveToHealth: Bool { health != nil }
+
+    /// Turning it on asks for permission, and it stays off without it.
+    func setSavesToHealth(_ isOn: Bool) async {
+        guard isOn else {
+            settings.savesToHealth = false
+            return
+        }
+        guard let health else { return }
+        do {
+            try await health.requestPermission()
+            settings.savesToHealth = health.permission == .allowed
+        } catch {
+            Self.logHealthError(error, while: "asking for permission")
+            settings.savesToHealth = false
+        }
+        isShowingHealthAlert = !settings.savesToHealth
+    }
+
+    /// Turns saving off if the permission has been taken away.
+    func refreshHealthPermission() {
+        guard settings.savesToHealth, health?.permission != .allowed else { return }
+        settings.savesToHealth = false
+    }
+
+    /// Saves the stretch that has just ended, once at most. Call this before the
+    /// engine stops, because iOS may then suspend the app before the save is done.
+    private func endListening() {
+        guard let start = listeningStart else { return }
+        listeningStart = nil
+        let end = now()
+        // Also rules out an end before the start, after the clock was set back.
+        guard end.timeIntervalSince(start) >= Self.shortestListening, settings.savesToHealth, let health else { return }
+        let backgroundTask = BackgroundTask(name: "Save to Apple Health")
+        Task {
+            do {
+                try await health.save(from: start, to: end)
+            } catch {
+                Self.logHealthError(error, while: "saving")
+            }
+            backgroundTask.end()
+        }
+    }
+
+    /// Only the kind of error, because its text could include health data.
+    private static func logHealthError(_ error: any Error, while action: String) {
+        let error = error as NSError
+        Logger(subsystem: "com.mrlonis.BinaryStar", category: "Health")
+            .error("Failed \(action, privacy: .public): \(error.domain, privacy: .public) \(error.code)")
     }
 
     // MARK: - Lock screen
