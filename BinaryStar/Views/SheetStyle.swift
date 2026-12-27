@@ -21,3 +21,12 @@ extension View {
         if #available(iOS 26, *) { self } else { tint(.primary) }
     }
 }
+
+/// Has VoiceOver say something, such as what a button just did.
+func announce(_ text: String) {
+    var announcement = AttributedString(text)
+    // Keeps VoiceOver from cutting it off to describe the sheet as an alert
+    // closes, or as the button that was tapped goes away.
+    announcement.accessibilitySpeechAnnouncementPriority = .high
+    AccessibilityNotification.Announcement(announcement).post()
+}

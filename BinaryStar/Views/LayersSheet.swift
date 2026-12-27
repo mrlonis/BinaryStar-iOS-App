@@ -67,25 +67,37 @@ struct LayersSheet: View {
                         title: "Right ear", color: .rightEar, pairName: position.name,
                         frequency: frequency(\.right, of: position, now: tones)
                     )
-                    if player.settings.hasCloseTones(position) {
-                        Text("Close to another pair’s tone in the same ear, so you may hear a throb or a rough sound.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("\(position.name) hint")
-                    }
                 }
                 // With the usual style, a tap anywhere in a list row presses
                 // every button in it.
                 .buttonStyle(.borderless)
                 .listRowSeparator(.hidden)
             }
+            if player.settings.hasCloseTones(position) {
+                warning(for: position)
+            }
         } footer: {
             if position == .third {
                 Text("Every pair plays at the same volume. The waves on the main screen show the first pair.")
             }
         }
+    }
+
+    /// A list row of its own, because the list can't animate a change in a row's height.
+    private func warning(for position: ExtraPair.Position) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Close to another pair’s tone in the same ear, so you may hear a throb or a rough sound.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("\(position.name) hint")
+            if player.settings.clearSpot(for: position) != nil {
+                MoveButton(pairName: position.name) { moveToClearSpot(position) }
+            }
+        }
+        .closeToRowAbove()
+        .listRowSeparator(.hidden)
     }
 
     // MARK: - Settings
@@ -100,6 +112,14 @@ struct LayersSheet: View {
                 player.settings.switchPair(position, on: isOn)
             }
         }
+    }
+
+    private func moveToClearSpot(_ position: ExtraPair.Position) {
+        let spot = withAnimation(reduceMotion ? nil : .default) {
+            player.settings.moveToClearSpot(position)
+        }
+        // Nil if a second tap comes while the button is still fading out.
+        if let spot { announce("\(position.name) moved to \(spot.spokenText)") }
     }
 
     private func frequency(
@@ -136,6 +156,47 @@ private struct PairTitle: View {
                     .monospacedDigit()
             }
         }
+    }
+}
+
+private extension View {
+    /// Puts a list row's content where it would be if it shared the row above,
+    /// 12 points below what's there.
+    @ViewBuilder func closeToRowAbove() -> some View {
+        if #available(iOS 26, *) {
+            // The list leaves 15 points above and below each row's content. It
+            // would center anything shorter than this in a taller row.
+            frame(minHeight: 40, alignment: .top).padding(.top, -18)
+        } else {
+            // It leaves 11 points here.
+            padding(.top, -10)
+        }
+    }
+}
+
+/// Moves a pair away from the tones it's too close to.
+private struct MoveButton: View {
+    let pairName: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text("Move to a clear spot").multilineTextAlignment(.leading)
+        }
+        // Like the borderless style above, this one only responds to its own taps.
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        // The accent color is too dim here. See `sheetToolbarTint`.
+        .tint(.white)
+        // A small button is hard to hit, so the space around it responds too.
+        .frame(minHeight: FavoritesButton.minimumSize)
+        .contentShape(.rect)
+        .onTapGesture(perform: action)
+        // Takes all the height it needs when the text wraps.
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Move \(pairName.lowercased()) to a clear spot")
+        .accessibilityIdentifier("\(pairName) move")
     }
 }
 

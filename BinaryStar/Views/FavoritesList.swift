@@ -165,13 +165,6 @@ struct FavoritesList: View {
             if favorites.all.isEmpty { editMode = .inactive }
         }
     }
-
-    private func announce(_ text: String) {
-        var announcement = AttributedString(text)
-        // Keeps VoiceOver from cutting it off to describe the list as the alert closes.
-        announcement.accessibilitySpeechAnnouncementPriority = .high
-        AccessibilityNotification.Announcement(announcement).post()
-    }
 }
 
 /// A favorite's name, values, and beat, with a checkmark if it's in use.
