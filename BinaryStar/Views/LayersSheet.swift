@@ -7,7 +7,8 @@ import SwiftUI
 
 /// Adds a second and a third pair of tones to the one on the main screen.
 ///
-/// Shows the settings, not the live tones, which drift during a Wake ending.
+/// Shows the settings, not the live tones, which drift during an ease-in and a
+/// Wake ending.
 struct LayersSheet: View {
     @Bindable var player: Player
 

@@ -5,11 +5,12 @@
 
 import SwiftUI
 
-/// Sets the session timer, chooses how it ends, and shows the time left.
+/// Sets the session timer, chooses how it begins and ends, and shows the time left.
 struct TimerControl: View {
     let player: Player
     @Binding var minutes: Int
     @Binding var ending: SessionEnding
+    @Binding var easesIn: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -22,7 +23,7 @@ struct TimerControl: View {
             layout {
                 status
                     .frame(maxWidth: .infinity, alignment: .leading)
-                lengthPicker
+                TimerMenu(minutes: $minutes, easesIn: $easesIn)
             }
             // Without this, the row stays too tall after going back to a smaller text size.
             .id(isStacked)
@@ -37,11 +38,14 @@ struct TimerControl: View {
                     endingPicker.pickerStyle(.segmented)
                 }
 
-                Text(ending.explanation(for: player.settings.allTones))
-                    .accessibilityIdentifier("Timer explanation")
+                Text(player.settings.sessionExplanation)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    // Set on the text itself, this would make the accessibility
+                    // audit measure the longer spoken words, and call them clipped.
+                    .accessibilityLabel(player.settings.spokenSessionExplanation)
+                    .accessibilityIdentifier("Timer explanation")
             }
         }
     }
@@ -93,6 +97,47 @@ struct TimerControl: View {
         }
     }
 
+    private var endingPicker: some View {
+        Picker("When the timer ends", selection: $ending) {
+            Text("Sleep").tag(SessionEnding.sleep)
+            Text("Wake").tag(SessionEnding.wake)
+        }
+        .accessibilityIdentifier("Timer ending")
+    }
+}
+
+/// Chooses the timer's length, and whether a timed session eases in.
+///
+/// A picker in the menu style can't hold a switch, so this is a menu that holds
+/// both. While it's closed, it shows a picker like that as its label, only to look
+/// exactly like one at every text size.
+struct TimerMenu: View {
+    @Binding var minutes: Int
+    @Binding var easesIn: Bool
+
+    var body: some View {
+        Menu {
+            lengthPicker
+            Divider()
+            Toggle("Ease in from \(Frequency.text(TonePair.easeInBeat)) Hz", isOn: $easesIn)
+                // Only a session with a length has a first part.
+                .disabled(minutes == 0)
+                .accessibilityIdentifier("Ease in")
+        } label: {
+            lengthPicker
+                .pickerStyle(.menu)
+                // Taps and VoiceOver go to the menu.
+                .allowsHitTesting(false)
+                // Hiding it isn't enough on iOS 27, which would still find a
+                // second button here.
+                .accessibilityRepresentation { Color.clear }
+        }
+        // Otherwise the system may reverse the list when it opens upward.
+        .menuOrder(.fixed)
+        .accessibilityLabel("Timer, \(minutes == 0 ? "Off" : "\(minutes) minutes")")
+        .accessibilityIdentifier("Timer length")
+    }
+
     private var lengthPicker: some View {
         Picker("Timer", selection: $minutes) {
             ForEach(Settings.timerOptions, id: \.self) { option in
@@ -101,16 +146,6 @@ struct TimerControl: View {
                     .tag(option)
             }
         }
-        .pickerStyle(.menu)
-        .accessibilityIdentifier("Timer length")
-    }
-
-    private var endingPicker: some View {
-        Picker("When the timer ends", selection: $ending) {
-            Text("Sleep").tag(SessionEnding.sleep)
-            Text("Wake").tag(SessionEnding.wake)
-        }
-        .accessibilityIdentifier("Timer ending")
     }
 }
 

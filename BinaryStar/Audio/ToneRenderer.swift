@@ -21,8 +21,10 @@ nonisolated final class ToneRenderer {
         self.controls = controls
         generator = BinauralGenerator(sampleRate: sampleRate, waveSeed: .random(in: 1 ... .max))
         // Carries on a countdown that an earlier engine began. The number comes
-        // first, so that a restart between these two lines is noticed later.
-        timerNumber = controls.timer.number
+        // first, so that a restart between these lines is noticed later.
+        let timer = controls.timer
+        timerNumber = timer.number
+        generator.sessionLength = timer.length
         generator.timeRemaining = controls.timeRemaining
     }
 
@@ -54,6 +56,7 @@ nonisolated final class ToneRenderer {
         let timer = controls.timer
         if timer.number != timerNumber {
             timerNumber = timer.number
+            generator.sessionLength = timer.length
             generator.timeRemaining = timer.length
         }
 
@@ -64,6 +67,8 @@ nonisolated final class ToneRenderer {
         controls.reportProgress(
             timeRemaining: generator.timeRemaining,
             wakeAmount: generator.wakeAmount,
+            easeInAmount: generator.easeInAmount,
+            command: command,
             timerNumber: timerNumber
         )
         // While playing, this only happens once a timed session has finished.

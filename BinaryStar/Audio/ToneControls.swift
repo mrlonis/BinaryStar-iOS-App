@@ -36,6 +36,7 @@ nonisolated final class ToneControls: Sendable {
     private let thirdPair: Atomic<ExtraTones>
     private let noise: Atomic<Noise>
     private let ending: Atomic<SessionEnding>
+    private let easesIn: Atomic<Bool>
     /// The time a restarted timer counts down from. Infinite when it's off.
     private let sessionLength: Atomic<Double>
     /// Goes up with every restart, so that both sides know which countdown a
@@ -44,6 +45,10 @@ nonisolated final class ToneControls: Sendable {
     private let reportedTimerNumber = Atomic<UInt64>(0)
     private let reportedTimeRemaining: Atomic<Double>
     private let reportedWakeAmount = Atomic<Double>(0)
+    private let reportedEaseInAmount = Atomic<Double>(0)
+    /// The command that the audio thread was following when it last reported.
+    /// None at first, which a number this large stands for.
+    private let reportedCommandBits = Atomic<UInt64>(.max)
     private let commandBits = Atomic<UInt64>(0)
     private let silencedCommandBits = Atomic<UInt64>(0)
 
@@ -54,6 +59,7 @@ nonisolated final class ToneControls: Sendable {
         thirdPair = Atomic(ExtraTones(pair: settings.thirdPair.playing))
         noise = Atomic(Noise(type: settings.noiseType, level: settings.noiseLevel))
         ending = Atomic(settings.ending)
+        easesIn = Atomic(settings.easesIn)
         sessionLength = Atomic(settings.sessionLength)
         reportedTimeRemaining = Atomic(settings.sessionLength)
     }
@@ -65,6 +71,7 @@ nonisolated final class ToneControls: Sendable {
         thirdPair.store(ExtraTones(pair: settings.thirdPair.playing), ordering: .relaxed)
         noise.store(Noise(type: settings.noiseType, level: settings.noiseLevel), ordering: .relaxed)
         ending.store(settings.ending, ordering: .relaxed)
+        easesIn.store(settings.easesIn, ordering: .relaxed)
     }
 
     // MARK: - Timer
@@ -82,9 +89,14 @@ nonisolated final class ToneControls: Sendable {
             : sessionLength.load(ordering: .relaxed)
     }
 
-    /// How far the tones have moved toward the Wake beat, from 0 to 1.
-    var wakeAmount: Double {
-        hasProgress ? reportedWakeAmount.load(ordering: .relaxed) : 0
+    /// How far the tones have moved toward the Wake beat, and toward the 12 Hz of
+    /// an ease-in. Each is from 0 to 1.
+    ///
+    /// Nil until the audio thread has caught up with the latest command and
+    /// countdown. Its report from before then may no longer be right.
+    var beatAmounts: (wake: Double, easeIn: Double)? {
+        guard hasProgress, reportedCommandBits.load(ordering: .acquiring) == command.bits else { return nil }
+        return (reportedWakeAmount.load(ordering: .relaxed), reportedEaseInAmount.load(ordering: .relaxed))
     }
 
     /// Whether the audio thread has begun the current countdown.
@@ -139,6 +151,7 @@ nonisolated final class ToneControls: Sendable {
             noiseLevel: noise.level,
             noiseType: noise.type,
             ending: ending.load(ordering: .relaxed),
+            easesIn: easesIn.load(ordering: .relaxed),
             isPlaying: command.action == .play
         )
     }
@@ -153,9 +166,13 @@ nonisolated final class ToneControls: Sendable {
         return (number, sessionLength.load(ordering: .relaxed))
     }
 
-    func reportProgress(timeRemaining: Double, wakeAmount: Double, timerNumber: UInt64) {
+    func reportProgress(
+        timeRemaining: Double, wakeAmount: Double, easeInAmount: Double, command: Command, timerNumber: UInt64
+    ) {
         reportedTimeRemaining.store(timeRemaining, ordering: .relaxed)
         reportedWakeAmount.store(wakeAmount, ordering: .relaxed)
+        reportedEaseInAmount.store(easeInAmount, ordering: .relaxed)
+        reportedCommandBits.store(command.bits, ordering: .releasing)
         reportedTimerNumber.store(timerNumber, ordering: .releasing)
     }
 }

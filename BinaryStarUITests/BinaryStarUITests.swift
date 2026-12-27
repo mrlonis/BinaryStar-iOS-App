@@ -109,7 +109,7 @@ struct BinaryStarUITests {
 
     /// Launch arguments override saved settings, so every test starts the same.
     private func launch(
-        timerMinutes: Int = 0, wake: Bool = false, noise: Noise = .pink, noiseLevel: Double = 0.2,
+        timerMinutes: Int = 0, wake: Bool = false, easesIn: Bool = false, noise: Noise = .pink, noiseLevel: Double = 0.2,
         first: (Double, Double) = (200, 206), extraPairs: [(Double, Double)] = [],
         favorites: [SavedFavorite] = [], _ extraArguments: [String] = []
     ) async throws {
@@ -122,7 +122,7 @@ struct BinaryStarUITests {
         }
         app.launchArguments = [
             "-leftFrequency", "\(first.0)", "-rightFrequency", "\(first.1)", "-noiseLevel", "\(noiseLevel)", "-noiseType", "\(noise.rawValue)",
-            "-timerMinutes", "\(timerMinutes)", "-timerEnding", wake ? "1" : "0",
+            "-timerMinutes", "\(timerMinutes)", "-timerEnding", wake ? "1" : "0", "-easesIn", easesIn ? "YES" : "NO",
             "-favorites", try SavedFavorite.launchArgument(for: favorites),
         ] + pairArguments + extraArguments
         app.launch()
@@ -213,8 +213,9 @@ struct BinaryStarUITests {
 
     /// Checks the fullest version of the screen at the default text size.
     /// Wake has the longer explanation.
-    @Test func everythingFitsWithoutScrolling() async throws {
-        try await launch(timerMinutes: 10, wake: true)
+    @Test(arguments: [false, true])
+    func everythingFitsWithoutScrolling(easesIn: Bool) async throws {
+        try await launch(timerMinutes: 10, wake: true, easesIn: easesIn)
         // The iPhone SE is too short for this, so there it only has to scroll far enough.
         if app.frame.height <= 667 {
             #expect(try await scrollsClearOfPlayButton(app.staticTexts["Timer explanation"]))
@@ -300,6 +301,180 @@ struct BinaryStarUITests {
         #expect(text.label == "Timer")
         #expect(menu.label == menuLabel)
         #expect(menu.isEnabled && menu.isHittable)
+    }
+
+    // MARK: - Ease-in
+
+    private var timerMenu: XCUIElement { app.buttons["Timer length"] }
+    private var explanation: XCUIElement { app.staticTexts["Timer explanation"] }
+    // Only the open menu has these.
+    private var offChoice: XCUIElement { app.buttons["Off"] }
+    private var tenMinutes: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH '10 min'")).firstMatch }
+    private var easeInSwitch: XCUIElement { app.buttons["Ease in"] }
+
+    /// Opens the menu, by tapping its middle or in some other way, and waits for it to stop moving.
+    private func openTimerMenu(byTapping tap: (() -> Void)? = nil) async throws {
+        try #require(await eventually { timerMenu.isHittable })
+        if let tap { tap() } else { timerMenu.tap() }
+        try #require(await eventually { offChoice.exists && offChoice.isHittable })
+        try await waitUntilStill(offChoice)
+    }
+
+    /// Taps something in the open menu, which closes it.
+    private func tapInTimerMenu(_ choice: XCUIElement) async throws {
+        choice.tap()
+        try #require(await eventually { !offChoice.exists && timerMenu.isHittable })
+        // A tap that comes while the menu is still closing does nothing.
+        try await Task.sleep(for: .milliseconds(500))
+    }
+
+    @Test func turningOnTheEaseInFromTheTimerMenu() async throws {
+        try await launch()
+        try await openTimerMenu()
+        #expect(app.buttons.matching(identifier: "Off").count == 1, "Only the open menu has one")
+        #expect(offChoice.isSelected && easeInSwitch.exists)
+        #expect(easeInSwitch.label == "Ease in from 12 Hz")
+        #expect(!easeInSwitch.isEnabled && !easeInSwitch.isSelected)
+        #expect(easeInSwitch.frame.minY > app.buttons.matching(NSPredicate(format: "label BEGINSWITH '60 min'")).firstMatch.frame.maxY)
+        keepScreenshot("Timer menu, off")
+        easeInSwitch.tap()
+        try await Task.sleep(for: .seconds(1))
+        #expect(easeInSwitch.exists && !easeInSwitch.isSelected, "A tap does nothing")
+
+        try await tapInTimerMenu(tenMinutes)
+        #expect(try await eventually { timerMenu.label == "Timer, 10 minutes" })
+        #expect(explanation.label == "Fades to silence over the last 2 minutes.")
+        try await openTimerMenu()
+        #expect(easeInSwitch.isEnabled && !easeInSwitch.isSelected && tenMinutes.isSelected)
+        try await tapInTimerMenu(easeInSwitch)
+        #expect(try await eventually {
+            explanation.label == "Eases in from 12 Hz over 2.5 minutes. Fades to silence over the last 2 minutes."
+        })
+        #expect(timerMenu.label == "Timer, 10 minutes")
+        app.buttons["Wake"].tap()
+        #expect(try await eventually {
+            explanation.label == "Eases in from 12 Hz over 2.5 minutes. Widens to 16 Hz over the last 3 minutes, then fades out."
+        })
+
+        try await openTimerMenu()
+        #expect(easeInSwitch.isSelected && tenMinutes.isSelected && !offChoice.isSelected)
+        keepScreenshot("Timer menu, ease-in on")
+        // With the timer off, it's dimmed but stays on.
+        try await tapInTimerMenu(offChoice)
+        try await openTimerMenu()
+        #expect(!easeInSwitch.isEnabled && easeInSwitch.isSelected && offChoice.isSelected)
+        #expect(app.buttons["playButton"].label == "Play", "Nothing starts playing")
+    }
+
+    /// All of it responds to a tap, as the plain picker did.
+    @Test func theTimerMenuOpensFromItsCorners() async throws {
+        try await launch(timerMinutes: 10)
+        let menu = timerMenu.frame
+        for corner in [CGVector(dx: menu.minX + 1, dy: menu.minY + 1), CGVector(dx: menu.maxX - 1, dy: menu.maxY - 1)] {
+            try await openTimerMenu { app.coordinate(withNormalizedOffset: .zero).withOffset(corner).tap() }
+            try await tapInTimerMenu(tenMinutes)
+        }
+        #expect(timerMenu.label == "Timer, 10 minutes" && timerMenu.frame == menu)
+    }
+
+    @Test func aSessionEasesInFromTwelveHertz() async throws {
+        try await launch(timerMinutes: 10, easesIn: true)
+        let left = app.buttons["Left ear readout"], right = app.buttons["Right ear readout"]
+        let waves = app.images["Left ear, right ear, and combined waves"]
+        #expect(beat.label == "6 hertz beat, Theta · Deep meditation", "The chosen beat, before it starts")
+        app.buttons["playButton"].tap()
+        #expect(try await eventually { beat.label.hasPrefix("12 hertz beat") })
+        #expect(waves.value as? String == "12 swells in one second")
+        #expect(left.label == "Left ear, 200 hertz" && right.label == "Right ear, 206 hertz")
+        let timeLeft = app.staticTexts["Time left"]
+        try #require(await eventually(within: 10) { timeLeft.exists && timeLeft.label.contains(" minutes, 5") })
+        #expect(["11.9 hertz beat", "12 hertz beat"].contains { beat.label.hasPrefix($0) })
+        keepScreenshot("Easing in")
+
+        app.buttons["playButton"].tap()
+        let reset = app.buttons["Reset timer"]
+        try #require(await eventually { reset.exists })
+        try await Task.sleep(for: .seconds(1))
+        #expect(["11.9 hertz beat", "12 hertz beat"].contains { beat.label.hasPrefix($0) }, "It holds while paused")
+        reset.tap()
+        #expect(try await eventually { beat.label == "6 hertz beat, Theta · Deep meditation" })
+        #expect(waves.value as? String == "6 swells in one second")
+        #expect(left.label == "Left ear, 200 hertz" && right.label == "Right ear, 206 hertz")
+    }
+
+    /// Compares the whole screen with the switch off and on.
+    ///
+    /// With Sleep, the usual text has one line and the longer one has two, as Wake
+    /// always has. The waves give up the height of a line for that. So with Sleep,
+    /// everything should be exactly where Wake puts it without an ease-in.
+    @Test(arguments: [(0, false), (10, true), (60, true), (10, false)])
+    func theEaseInMovesNothingOnTheMainScreen(minutes: Int, wake: Bool) async throws {
+        func screen(wake: Bool, easesIn: Bool) async throws -> [(name: String, frame: CGRect)] {
+            try await launch(timerMinutes: minutes, wake: wake, easesIn: easesIn)
+            // Where space is tight, the rows move closer together just after launch.
+            try await waitUntilStill(minutes > 0 ? explanation : timerMenu)
+            func flatten(_ element: any XCUIElementSnapshot) -> [(name: String, frame: CGRect)] {
+                let isText = element.identifier == "Timer explanation"
+                // Its words differ, and so does the width of the longer line.
+                let name = isText ? element.identifier : "\(element.elementType.rawValue) \(element.identifier) \(element.label)"
+                let frame = isText ? CGRect(origin: element.frame.origin, size: CGSize(width: 0, height: element.frame.height)) : element.frame
+                return [(name, frame)] + element.children.flatMap(flatten)
+            }
+            return flatten(try app.snapshot())
+        }
+        let before = try await screen(wake: minutes > 0, easesIn: false)
+        let menu = timerMenu.frame
+        // Where the plain picker was, and as tall.
+        #expect(abs(app.frame.maxX - menu.maxX - 24) < 0.01 && (34.3...34.7).contains(menu.height))
+        let after = try await screen(wake: wake, easesIn: true)
+        keepScreenshot("Ease-in, \(minutes) minutes, \(wake ? "Wake" : "Sleep")")
+        #expect(timerMenu.frame == menu)
+        #expect(after.map(\.name) == before.map(\.name))
+        for name in ["layersButton", "favoritesButton", "Beat", "Left ear slider", "Noise slider", "Timer length", "playButton"] {
+            #expect(after.contains { $0.name.contains(name) }, "\(name) is among them")
+        }
+        for (new, old) in zip(after, before) {
+            // Far less than a pixel, because the frames come with rounding errors.
+            let isSame = [(new.frame.minX, old.frame.minX), (new.frame.minY, old.frame.minY),
+                          (new.frame.width, old.frame.width), (new.frame.height, old.frame.height)]
+                .allSatisfy { abs($0 - $1) < 0.01 }
+            #expect(isSame, "\(old.name) \(old.frame) became \(new.frame)")
+        }
+    }
+
+    @Test func largestTextSizeReachesTheEaseInSwitch() async throws {
+        try await launch(timerMinutes: 10, Self.largestTextSize)
+        // Three drags at a time, until the Play button doesn't cover it.
+        for _ in 0..<3 where try await !scrollsClearOfPlayButton(timerMenu) {}
+        try await openTimerMenu()
+        let oneLine = offChoice.frame.height
+        // The open menu is taller than the screen, so the switch needs a scroll.
+        for _ in 0..<4 where !(easeInSwitch.exists && easeInSwitch.isHittable) {
+            tenMinutes.swipeUp()
+            _ = try await eventually(within: 1) { easeInSwitch.exists && easeInSwitch.isHittable }
+        }
+        try #require(easeInSwitch.exists && easeInSwitch.isHittable)
+        try await waitUntilStill(easeInSwitch)
+        keepScreenshot("Timer menu, largest text")
+        let frame = easeInSwitch.frame
+        #expect(frame.minX >= 0 && frame.maxX <= app.frame.maxX && frame.maxY <= app.frame.maxY)
+        #expect(frame.height > 1.4 * oneLine, "It wraps instead of being cut off")
+        try await tapInTimerMenu(easeInSwitch)
+        #expect(try await swipeUpUntil { explanation.exists && explanation.label.hasPrefix("Eases in from 12 Hz over 2.5 minutes.") })
+    }
+
+    /// The same checks as in `passesTheAccessibilityAudit`, with the same two known issues.
+    @Test(arguments: [false, true], [false, true])
+    func anEaseInPassesTheAccessibilityAudit(paused: Bool, wake: Bool) async throws {
+        var problems = try await timerProblems(minutes: 10, paused: paused, wake: wake, easesIn: true)
+        if ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone14,4" {
+            let misread = problems.firstIndex(where: \.isTextWithoutElement).map { problems.remove(at: $0) }
+            withKnownIssue("The audit reads the timer row as one line") {
+                #expect(misread == nil)
+            }
+            problems += try await timerProblems(minutes: 45, paused: paused, wake: wake, easesIn: true)
+        }
+        #expect(problems.isEmpty, "\(problems.map(\.description).joined(separator: "\n"))")
     }
 
     // MARK: - Noise
@@ -1198,8 +1373,10 @@ struct BinaryStarUITests {
     }
 
     /// Everything the audit finds with the timer on, except for one false alarm.
-    private func timerProblems(minutes: Int, paused: Bool, noise: Noise) async throws -> [AuditProblem] {
-        try await launch(timerMinutes: minutes, noise: noise)
+    private func timerProblems(
+        minutes: Int, paused: Bool, noise: Noise = .pink, wake: Bool = false, easesIn: Bool = false
+    ) async throws -> [AuditProblem] {
+        try await launch(timerMinutes: minutes, wake: wake, easesIn: easesIn, noise: noise)
         guard paused else { return try await auditProblems() }
         try await pauseTimer()
         var problems = try await auditProblems()

@@ -30,7 +30,8 @@ final class Player {
 
     /// Rounded up, so the display reaches zero exactly at the end. Nil when the timer is off.
     private(set) var secondsRemaining: Int?
-    /// The tones being heard. They differ from the settings only near a Wake ending.
+    /// The tones being heard. They differ from the settings only during an ease-in
+    /// and near a Wake ending.
     private(set) var liveTones: TonePair
     /// The same for the extra pairs that are on.
     private(set) var liveExtraTones: [TonePair]
@@ -51,6 +52,8 @@ final class Player {
     @ObservationIgnored private let engine: AudioEngineHost
     @ObservationIgnored private var events: AudioSessionEvents?
     @ObservationIgnored private var nowPlaying: NowPlaying?
+    /// How far `liveTones` have moved away from the settings.
+    @ObservationIgnored private var beatAmounts = (wake: 0.0, easeIn: 0.0)
     @ObservationIgnored private var isOnLockScreen = false
     @ObservationIgnored private var resumesAfterInterruption = false
     @ObservationIgnored private var progressTask: Task<Void, Never>?
@@ -113,8 +116,17 @@ final class Player {
     private func start(automatic: Bool) {
         resumesAfterInterruption = false
         errorMessage = nil
+        if !isPlaying {
+            // Playing again before a fade-out is over carries on with what's still
+            // being heard. Otherwise an ease-in begins at 12 Hz, and the screen
+            // goes there right away.
+            let last = controls.command
+            let isFadingOut = last.action == .stop && !controls.isSilent(after: last)
+            beatAmounts = isFadingOut ? controls.beatAmounts ?? beatAmounts : startingAmounts
+        }
         isPlaying = true
         let command = controls.send(.play)
+        refreshProgress()
         followProgress()
         isOnLockScreen = true
         updateNowPlaying()
@@ -176,13 +188,33 @@ final class Player {
     private func refreshProgress() {
         let remaining = controls.timeRemaining
         let seconds = remaining.isFinite ? Int(remaining.rounded(.up)) : nil
-        // While playing, the audio thread knows best, because it may be gliding.
-        let wakeAmount = isPlaying ? controls.wakeAmount : settings.ending.wakeAmount(remaining: remaining)
-        let tones = settings.tones.moved(toWakeBy: wakeAmount)
-        let extraTones = settings.extraTones.map { $0.moved(toWakeBy: wakeAmount) }
+        if isPlaying {
+            // The audio thread knows best, because it may be gliding. Until it has
+            // caught up, such as just after the timer restarts, the tones being
+            // heard are still where they were.
+            if let amounts = controls.beatAmounts { beatAmounts = amounts }
+        } else {
+            beatAmounts = startingAmounts
+            // Before a session, the screen shows the chosen beat.
+            if remaining == controls.timer.length { beatAmounts.easeIn = 0 }
+        }
+        func live(_ pair: TonePair) -> TonePair {
+            pair.moved(toWakeBy: beatAmounts.wake, toEaseInBy: beatAmounts.easeIn)
+        }
+        let tones = live(settings.tones)
+        let extraTones = settings.extraTones.map(live)
         if secondsRemaining != seconds { secondsRemaining = seconds }
         if liveTones != tones { liveTones = tones }
         if liveExtraTones != extraTones { liveExtraTones = extraTones }
+    }
+
+    /// Where the tones would begin if playing started now.
+    private var startingAmounts: (wake: Double, easeIn: Double) {
+        let remaining = controls.timeRemaining
+        return (
+            settings.ending.wakeAmount(remaining: remaining),
+            settings.easesIn ? EaseIn.amount(sessionLength: controls.timer.length, remaining: remaining) : 0
+        )
     }
 
     // MARK: - Lock screen

@@ -186,6 +186,59 @@ struct TimerAcrossEnginesTests {
         #expect(abs(controls.timeRemaining - 1_199) < 0.001)
     }
 
+    /// The new engine only gets the time that's left from the old one, and has to
+    /// work out the same point in the slide from that.
+    @Test(arguments: [(48_000.0, 44_100.0), (44_100, 48_000)])
+    func anEaseInCarriesOnInANewEngine(oldRate: Double, newRate: Double) throws {
+        var settings = Settings()
+        settings.noiseLevel = 0
+        settings.timerMinutes = 10
+        settings.easesIn = true
+        let controls = ToneControls(settings)
+        controls.send(.play)
+
+        /// The last second's frequencies, and what they should be halfway through it.
+        func check(_ sound: (left: [Float], right: [Float]), sampleRate: Double, played: Double) {
+            let amount = EaseIn.amount(sessionLength: 600, remaining: 600 - played + 0.5)
+            let count = Int(sampleRate)
+            #expect(abs(measuredFrequency(of: sound.left.suffix(count), sampleRate: sampleRate) - 200) < 0.05)
+            #expect(abs(measuredFrequency(of: sound.right.suffix(count), sampleRate: sampleRate) - (206 + 6 * amount)) < 0.05)
+        }
+        let first = try OfflineEngine(controls: controls, sampleRate: oldRate)
+        try check(first.render(seconds: 75), sampleRate: oldRate, played: 75)
+        let before = try #require(controls.beatAmounts)
+        #expect(abs(before.easeIn - 0.5) < 0.001)
+
+        let second = try OfflineEngine(controls: controls, sampleRate: newRate)
+        // From its very first moment, and then on to the end of the slide.
+        try check(second.render(seconds: 1), sampleRate: newRate, played: 76)
+        #expect(abs(controls.timeRemaining - 524) < 0.001)
+        try check(second.render(seconds: 24), sampleRate: newRate, played: 100)
+        _ = try second.render(seconds: 50.1)
+        #expect(try #require(controls.beatAmounts).easeIn == 0)
+        try check(second.render(seconds: 1), sampleRate: newRate, played: 151.1)
+    }
+
+    /// What the audio thread reported earlier may be out of date after a new
+    /// countdown or a new command, so it doesn't count until there's a new report.
+    @Test func oldAmountsNeverPassForNewOnes() throws {
+        var settings = Settings()
+        settings.timerMinutes = 10
+        settings.easesIn = true
+        let controls = ToneControls(settings)
+        #expect(controls.beatAmounts == nil)
+        controls.send(.play)
+        let offline = try OfflineEngine(controls: controls, sampleRate: 48_000)
+        for change in [{ controls.restartTimer(length: 1_200) }, { controls.send(.stop) }, { controls.send(.play) }] as [() -> Void] {
+            _ = try offline.render(seconds: 0.1)
+            #expect(controls.beatAmounts != nil)
+            change()
+            #expect(controls.beatAmounts == nil)
+        }
+        _ = try offline.render(seconds: 0.1)
+        #expect(controls.beatAmounts.map { $0.easeIn > 0.999 && $0.wake == 0 } == true)
+    }
+
     @Test func finishingIsReportedOnlyWhenTheTimerRunsOut() throws {
         let controls = makeControls()
         let offline = try OfflineEngine(controls: controls, sampleRate: 48_000)

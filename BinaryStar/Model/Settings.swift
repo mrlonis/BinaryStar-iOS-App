@@ -25,6 +25,9 @@ nonisolated struct Settings: Equatable, Sendable {
         didSet { if !Self.timerOptions.contains(timerMinutes) { timerMinutes = 0 } }
     }
     var ending = SessionEnding.sleep
+    /// Whether timed sessions begin with an ease-in. Kept while the timer is off,
+    /// when it does nothing.
+    var easesIn = false
 
     static let timerOptions = [0, 10, 20, 30, 45, 60]
 
@@ -48,6 +51,7 @@ nonisolated extension Settings {
         static let noiseType = "noiseType"
         static let timerMinutes = "timerMinutes"
         static let ending = "timerEnding"
+        static let easesIn = "easesIn"
         static let secondPair = PairKeys(isOn: "secondPairIsOn", left: "secondPairLeft", right: "secondPairRight")
         static let thirdPair = PairKeys(isOn: "thirdPairIsOn", left: "thirdPairLeft", right: "thirdPairRight")
     }
@@ -71,6 +75,7 @@ nonisolated extension Settings {
         noiseType = NoiseType(rawValue: UInt8(clamping: defaults.integer(forKey: Key.noiseType))) ?? .pink
         timerMinutes = defaults.integer(forKey: Key.timerMinutes)
         ending = SessionEnding(rawValue: UInt8(clamping: defaults.integer(forKey: Key.ending))) ?? .sleep
+        easesIn = defaults.bool(forKey: Key.easesIn)
     }
 
     func save(to defaults: UserDefaults) {
@@ -82,6 +87,7 @@ nonisolated extension Settings {
         defaults.set(Int(noiseType.rawValue), forKey: Key.noiseType)
         defaults.set(timerMinutes, forKey: Key.timerMinutes)
         defaults.set(Int(ending.rawValue), forKey: Key.ending)
+        defaults.set(easesIn, forKey: Key.easesIn)
     }
 
     /// Off and never set, unless both frequencies are there.

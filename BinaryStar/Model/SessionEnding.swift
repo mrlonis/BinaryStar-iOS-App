@@ -58,35 +58,41 @@ nonisolated extension SessionEnding {
     }
 }
 
-/// The two tones, and where the Wake ending takes them.
+/// The two tones, and where the Wake ending takes them. `EaseIn` has where they begin.
 nonisolated struct TonePair: Equatable, Codable, Sendable {
     var left: Double
     var right: Double
 
     static var wakeBeat: Double { 16 }
 
-    /// The pair at the end of the Wake ramp.
+    /// The pair at the end of the Wake ramp. A beat that's already fast enough is
+    /// left alone.
+    var atWake: TonePair {
+        guard abs(right - left) < Self.wakeBeat else { return self }
+        return widened(to: Self.wakeBeat)
+    }
+
+    /// The pair with a faster beat.
     ///
     /// The left ear stays put and the right moves further in the direction it's
     /// already offset. If that would leave the allowed range, the right stays
-    /// put and the left moves the opposite way. A beat that's already fast
-    /// enough is left alone.
-    var atWake: TonePair {
-        guard abs(right - left) < Self.wakeBeat else { return self }
+    /// put and the left moves the opposite way.
+    func widened(to beat: Double) -> TonePair {
         // With no offset yet, the right ear moves up.
-        let offset = right < left ? -Self.wakeBeat : Self.wakeBeat
+        let offset = right < left ? -beat : beat
         if Frequency.range.contains(left + offset) {
             return TonePair(left: left, right: left + offset)
         }
         return TonePair(left: right - offset, right: right)
     }
 
-    /// The pair partway to `atWake`.
-    func moved(toWakeBy amount: Double) -> TonePair {
-        let target = atWake
+    /// The pair partway to `atWake`, or partway to `atEaseIn`.
+    func moved(toWakeBy wakeAmount: Double, toEaseInBy easeInAmount: Double = 0) -> TonePair {
+        let wake = atWake
+        let easeIn = atEaseIn
         return TonePair(
-            left: left + (target.left - left) * amount,
-            right: right + (target.right - right) * amount
+            left: left + (wake.left - left) * wakeAmount + (easeIn.left - left) * easeInAmount,
+            right: right + (wake.right - right) * wakeAmount + (easeIn.right - right) * easeInAmount
         )
     }
 }
