@@ -196,13 +196,14 @@ struct BinaryStarUITests {
         try await launch()
         let timeLeft = app.staticTexts["Time left"]
         let reset = app.buttons["Reset timer"]
-        #expect(!app.buttons["Wake"].exists, "No ending to choose while the timer is off")
+        #expect(!explanation.exists, "Nothing to explain while the timer is off")
 
-        app.buttons["Timer length"].tap()
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH '10 min'")).firstMatch.tap()
-        #expect(try await eventually { app.buttons["Wake"].exists })
+        try await openTimerSheet()
+        tenMinutes.tap()
+        try #require(await eventually { app.buttons["Wake"].isEnabled })
         app.buttons["Wake"].tap()
-        #expect(!timeLeft.exists)
+        try await closeSheet()
+        #expect(!timeLeft.exists && explanation.label == "Speeds up to 16 Hz over the last 3 minutes, then fades out.")
 
         app.buttons["playButton"].tap()
         #expect(try await eventually(within: 10) { timeLeft.exists && timeLeft.label.hasPrefix("9 minutes, 5") })
@@ -217,14 +218,14 @@ struct BinaryStarUITests {
         #expect(try await eventually { !timeLeft.exists && !reset.exists })
     }
 
-    /// Checks the fullest version of the screen at the default text size.
-    /// Wake has the longer explanation.
+    /// Checks the fullest version of the screen at the default text size, whose
+    /// text takes three lines.
     @Test(arguments: [false, true])
-    func everythingFitsWithoutScrolling(easesIn: Bool) async throws {
-        try await launch(timerMinutes: 10, wake: true, easesIn: easesIn)
+    func everythingFitsWithoutScrolling(everythingOn: Bool) async throws {
+        try await launch(timerMinutes: 10, wake: true, easesIn: everythingOn, startsWithBell: everythingOn, endsWithBell: everythingOn)
         // The iPhone SE is too short for this, so there it only has to scroll far enough.
         if app.frame.height <= 667 {
-            #expect(try await scrollsClearOfPlayButton(app.staticTexts["Timer explanation"]))
+            #expect(try await scrollsClearOfPlayButton(explanation))
             #expect(try await scrollsClearOfPlayButton(app.staticTexts["Use headphones to hear the beat."]))
         } else {
             try await expectNoScrolling()
@@ -280,14 +281,17 @@ struct BinaryStarUITests {
         try await launch(timerMinutes: 10, [
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
         ])
-        let ending = app.buttons["Timer ending"]
-        #expect(app.buttons["playButton"].isHittable, "Play stays in reach")
-        #expect(!ending.isHittable)
+        let play = app.buttons["playButton"]
+        #expect(play.isHittable && settingsButton.isHittable, "Play and Settings stay in reach")
+        #expect(settingsButton.frame.minX > play.frame.maxX && settingsButton.frame.maxX <= app.frame.maxX)
+        #expect(abs(settingsButton.frame.midY - play.frame.midY) < 0.6 && settingsButton.frame.height <= play.frame.height + 16)
+        #expect(play.frame.width < 73 && abs(play.frame.midX - app.frame.midX) < 0.6, "Play is where it always is")
+        #expect(!explanation.isHittable)
         // Waits after each swipe, so the next one doesn't come before the screen has moved.
         var isReachable = false
         for _ in 0..<6 where !isReachable {
             app.swipeUp()
-            isReachable = try await eventually(within: 2) { ending.isHittable }
+            isReachable = try await eventually(within: 2) { explanation.isHittable }
         }
         #expect(isReachable)
     }
@@ -317,9 +321,14 @@ struct BinaryStarUITests {
         try await pauseTimer()
         let reset = app.buttons["Reset timer"].frame
         #expect(reset.width >= 44 && reset.height >= 44)
-        for neighbor in [app.sliders["Noise slider"], app.buttons["Timer length"], app.buttons["Sleep"]] {
+        for neighbor in [app.sliders["Noise slider"], timerButton] {
             #expect(!reset.intersects(neighbor.frame), "Reset doesn't cover \(neighbor)")
         }
+        // It's inside the row that opens the sheet. This is its top left corner.
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: reset.minX + 2, dy: reset.minY + 2)).tap()
+        #expect(try await eventually { !app.buttons["Reset timer"].exists })
+        try await Task.sleep(for: .seconds(1))
+        #expect(!app.navigationBars["Timer"].exists, "Only the rest of the row opens the sheet")
     }
 
     /// At the largest text size, the paused timer doesn't fit on one line.
@@ -337,170 +346,302 @@ struct BinaryStarUITests {
         }
     }
 
-    /// The menu speaks its current value as part of its label.
+    /// The button speaks the length as part of its label.
     @Test(arguments: [(0, "Timer, Off"), (10, "Timer, 10 minutes")])
-    func timerRowIsExposedToAccessibility(minutes: Int, menuLabel: String) async throws {
+    func timerRowIsExposedToAccessibility(minutes: Int, label: String) async throws {
         try await launch(timerMinutes: minutes)
         let text = app.staticTexts["Timer"]
-        let menu = app.buttons["Timer length"]
-        try #require(text.exists && menu.exists)
+        try #require(text.exists && timerButton.exists)
         #expect(text.label == "Timer")
-        #expect(menu.label == menuLabel)
-        #expect(menu.isEnabled && menu.isHittable)
+        #expect(timerButton.label == label)
+        #expect(timerButton.isEnabled && timerButton.isHittable)
     }
 
-    // MARK: - Ease-in
+    // MARK: - Timer sheet
 
-    private var timerMenu: XCUIElement { app.buttons["Timer length"] }
+    private var timerButton: XCUIElement { app.buttons["Timer length"] }
     private var explanation: XCUIElement { app.staticTexts["Timer explanation"] }
-    // Only the open menu has these.
+    // Only the sheet has these.
     private var offChoice: XCUIElement { app.buttons["Off"] }
-    private var tenMinutes: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH '10 min'")).firstMatch }
-    private var easeInSwitch: XCUIElement { app.buttons["Ease in"] }
+    private var tenMinutes: XCUIElement { lengthChoice(10) }
+    private var easeInSwitch: XCUIElement { app.switches["Ease in"] }
+    private var startBellSwitch: XCUIElement { app.switches["Start bell"] }
+    private var endBellSwitch: XCUIElement { app.switches["End bell"] }
+    private var bellSoundMenu: XCUIElement { app.buttons["Bell sound"] }
+    private var healthSwitch: XCUIElement { app.switches["Save to Apple Health"] }
 
-    /// Opens the menu, by tapping its middle or in some other way, and waits for it to stop moving.
-    private func openTimerMenu(byTapping tap: (() -> Void)? = nil) async throws {
-        try #require(await eventually { timerMenu.isHittable })
-        if let tap { tap() } else { timerMenu.tap() }
-        try #require(await eventually { offChoice.exists && offChoice.isHittable })
-        try await waitUntilStill(offChoice)
+    private func lengthChoice(_ minutes: Int) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == '\(minutes) minutes'")).firstMatch
     }
 
-    /// Taps something in the open menu, which closes it.
-    private func tapInTimerMenu(_ choice: XCUIElement) async throws {
-        choice.tap()
-        try #require(await eventually { !offChoice.exists && timerMenu.isHittable })
-        // A tap that comes while the menu is still closing does nothing.
-        try await Task.sleep(for: .milliseconds(500))
+    /// Opens the sheet, by tapping the button or in some other way, and waits for it to stop moving.
+    private func openTimerSheet(byTapping tap: (() -> Void)? = nil) async throws {
+        try #require(await eventually { timerButton.isHittable })
+        if let tap { tap() } else { timerButton.tap() }
+        let bar = app.navigationBars["Timer"]
+        try #require(await eventually { bar.exists })
+        try await waitUntilStill(bar)
     }
 
-    @Test func turningOnTheEaseInFromTheTimerMenu() async throws {
+    /// Scrolls the sheet until all of something shows, below the title.
+    ///
+    /// Looks up as little as possible, because on iOS 18, many lookups in a row
+    /// make XCTest's own logging crash the app.
+    private func reveal(_ item: XCUIElement) async throws {
+        let bar = app.navigationBars.firstMatch.frame
+        let bottom = app.frame.maxY
+        for _ in 0..<16 {
+            let frame = item.exists ? item.frame : .null
+            if frame.minY >= bar.maxY - 1, frame.maxY <= bottom, item.isHittable { return }
+            // Along the edge, where there are no controls to move by accident.
+            let isAbove = frame.minY < bar.maxY
+            func point(_ y: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: y)) }
+            // Held at the end, so that it stops there.
+            point(isAbove ? 0.4 : 0.8).press(
+                forDuration: 0.05, thenDragTo: point(isAbove ? 0.75 : 0.45), withVelocity: .default, thenHoldForDuration: 0.2
+            )
+            try await Task.sleep(for: .milliseconds(400))
+        }
+        Issue.record("\(item) is out of reach")
+    }
+
+    @Test func choosingLengthsAndTheEaseIn() async throws {
         try await launch()
-        try await openTimerMenu()
-        #expect(app.buttons.matching(identifier: "Off").count == 1, "Only the open menu has one")
-        #expect(offChoice.isSelected && easeInSwitch.exists)
+        try await openTimerSheet()
+        #expect(offChoice.isSelected && !tenMinutes.isSelected)
+        #expect(app.staticTexts["Plays until you pause. Choose a length to use the options below."].exists)
         #expect(easeInSwitch.label == "Ease in from 12 Hz")
-        #expect(!easeInSwitch.isEnabled && !easeInSwitch.isSelected)
-        #expect(easeInSwitch.frame.minY > app.buttons.matching(NSPredicate(format: "label BEGINSWITH '60 min'")).firstMatch.frame.maxY)
-        keepScreenshot("Timer menu, off")
-        easeInSwitch.tap()
-        try await Task.sleep(for: .seconds(1))
-        #expect(easeInSwitch.exists && !easeInSwitch.isSelected, "A tap does nothing")
+        #expect(!easeInSwitch.isEnabled && easeInSwitch.value as? String == "0")
+        keepScreenshot("Timer sheet, off")
+        let lengths = [offChoice] + [10, 20, 30, 45, 60].map(lengthChoice) + [customChoice]
+        #expect(lengths.allSatisfy { $0.frame.height >= 43.9 && $0.frame.width >= 44 })
+        #expect(Set(lengths.map { $0.frame.minX.rounded() }).count == 4, "Four across")
 
-        try await tapInTimerMenu(tenMinutes)
-        #expect(try await eventually { timerMenu.label == "Timer, 10 minutes" })
-        #expect(explanation.label == "Fades to silence over the last 2 minutes.")
-        try await openTimerMenu()
-        #expect(easeInSwitch.isEnabled && !easeInSwitch.isSelected && tenMinutes.isSelected)
-        try await tapInTimerMenu(easeInSwitch)
-        #expect(try await eventually {
-            explanation.label == "Eases in from 12 Hz over 2.5 minutes. Fades to silence over the last 2 minutes."
-        })
-        #expect(timerMenu.label == "Timer, 10 minutes")
-        app.buttons["Wake"].tap()
-        #expect(try await eventually {
-            explanation.label == "Eases in from 12 Hz over 2.5 minutes. Widens to 16 Hz over the last 3 minutes, then fades out."
-        })
+        // A tap in the row presses only one of the buttons in it.
+        tenMinutes.tap()
+        #expect(try await eventually { tenMinutes.isSelected })
+        #expect(lengths.filter(\.isSelected).count == 1 && !lengthAlert.exists)
+        #expect(app.staticTexts["Fades to silence over the last 2 minutes."].exists)
+        #expect(easeInSwitch.isEnabled && easeInSwitch.value as? String == "0")
+        try await flip(easeInSwitch)
+        #expect(app.staticTexts["The beat eases in over the first 2.5 minutes."].exists)
+        let wake = app.buttons["Wake"]
+        try await reveal(wake)
+        wake.tap()
+        #expect(try await eventually { wake.isSelected })
+        #expect(app.staticTexts["Speeds up the beat to 16 Hz over the last 3 minutes, then fades out."].exists)
+        try await closeSheet()
+        #expect(timerButton.label == "Timer, 10 minutes")
+        #expect(explanation.label
+            == "Eases in from 12 Hz over 2.5 minutes. Speeds up to 16 Hz over the last 3 minutes, then fades out.")
 
-        try await openTimerMenu()
-        #expect(easeInSwitch.isSelected && tenMinutes.isSelected && !offChoice.isSelected)
-        keepScreenshot("Timer menu, ease-in on")
         // With the timer off, it's dimmed but stays on.
-        try await tapInTimerMenu(offChoice)
-        try await openTimerMenu()
-        #expect(!easeInSwitch.isEnabled && easeInSwitch.isSelected && offChoice.isSelected)
+        try await openTimerSheet()
+        offChoice.tap()
+        #expect(try await eventually { !easeInSwitch.isEnabled })
+        #expect(easeInSwitch.value as? String == "1" && offChoice.isSelected)
+        try await reveal(wake)
+        app.buttons["Sleep"].tap()
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(wake.isSelected, "A tap does nothing")
+        try await closeSheet()
+        #expect(timerButton.label == "Timer, Off" && !explanation.exists)
         #expect(app.buttons["playButton"].label == "Play", "Nothing starts playing")
     }
 
-    // Only the open menu has these.
-    private var startBellSwitch: XCUIElement { app.buttons["Start bell"] }
-    private var endBellSwitch: XCUIElement { app.buttons["End bell"] }
-    private var bellSoundMenu: XCUIElement { app.buttons["Bell sound"] }
-
-    /// Scrolls the open menu, where it's taller than the screen.
-    private func revealInTimerMenu(_ item: XCUIElement) async throws {
-        // A row can be tapped before all of it is showing.
-        func isShowing() -> Bool { item.exists && item.isHittable && app.frame.contains(item.frame) }
-        for _ in 0..<8 where !isShowing() {
-            if item.exists, item.frame.midY < app.frame.midY { app.swipeDown() } else { app.swipeUp() }
-            _ = try await eventually(within: 1, isShowing)
-        }
-        try #require(isShowing())
-        try await waitUntilStill(item)
-    }
-
-    @Test func choosingBellsFromTheTimerMenu() async throws {
+    @Test func choosingBells() async throws {
         let bells: [XCUIElement] = [startBellSwitch, endBellSwitch, bellSoundMenu]
         try await launch()
-        try await openTimerMenu()
-        try await revealInTimerMenu(bellSoundMenu)
-        #expect(startBellSwitch.label == "Start bell" && endBellSwitch.label == "End bell")
-        #expect(bellSoundMenu.label.hasPrefix("Bell sound"))
-        #expect(bells.allSatisfy { !$0.isEnabled && !$0.isSelected }, "Dimmed without a timer")
-        let order = [easeInSwitch] + bells
-        #expect(order.map(\.frame.minY) == order.map(\.frame.minY).sorted(), "They're in order")
-        try await tapInTimerMenu(tenMinutes)
-
-        for bell in [startBellSwitch, endBellSwitch] {
-            try await openTimerMenu()
-            try await revealInTimerMenu(bell)
-            #expect(bell.isEnabled && !bell.isSelected)
-            try await tapInTimerMenu(bell)
+        try await openTimerSheet()
+        for bell in bells {
+            try await reveal(bell)
+            #expect(!bell.isEnabled, "Dimmed without a timer")
         }
-        let sounds = ["Singing bowl", "Temple bell", "Chime"].map { app.buttons[$0] }
-        /// Opens the list of sounds, and returns the names of those with a checkmark.
-        func openSounds() async throws -> [String] {
-            try await revealInTimerMenu(bellSoundMenu)
-            bellSoundMenu.tap()
-            try #require(await eventually { sounds.allSatisfy { $0.exists && $0.isHittable } })
-            try await waitUntilStill(sounds[2])
-            #expect(sounds.map(\.frame.minY) == sounds.map(\.frame.minY).sorted())
-            return sounds.filter(\.isSelected).map(\.label)
-        }
-        try await openTimerMenu()
-        #expect(try await openSounds() == ["Singing bowl"])
-        try await tapInTimerMenu(sounds[2])
+        #expect(endBellSwitch.label == "End bell" && bellSoundMenu.label.hasPrefix("Bell sound"))
+        try await reveal(tenMinutes)
+        tenMinutes.tap()
+        try #require(await eventually { startBellSwitch.isEnabled })
+        try await reveal(bellSoundMenu)
+        #expect(!bellSoundMenu.isEnabled, "Dimmed without a bell")
 
-        try await openTimerMenu()
-        try await revealInTimerMenu(bellSoundMenu)
-        #expect(startBellSwitch.isSelected && endBellSwitch.isSelected)
-        keepScreenshot("Timer menu, bells on")
-        #expect(try await openSounds() == ["Chime"])
-        keepScreenshot("Bell sound")
-        try await tapInTimerMenu(sounds[2])
+        // Either bell is enough.
+        try await reveal(endBellSwitch)
+        try await flip(endBellSwitch)
+        try await reveal(bellSoundMenu)
+        #expect(bellSoundMenu.isEnabled)
+        try await reveal(endBellSwitch)
+        try await flip(endBellSwitch)
+        try await reveal(startBellSwitch)
+        try await flip(startBellSwitch)
+        try await reveal(bellSoundMenu)
+        #expect(bellSoundMenu.isEnabled)
 
-        // With the timer off, they're dimmed but stay on.
-        try await openTimerMenu()
-        try await tapInTimerMenu(offChoice)
-        try await openTimerMenu()
-        try await revealInTimerMenu(bellSoundMenu)
-        #expect(bells.allSatisfy { !$0.isEnabled } && startBellSwitch.isSelected && endBellSwitch.isSelected)
-        try await tapInTimerMenu(tenMinutes)
-        try await openTimerMenu()
-        #expect(try await openSounds() == ["Chime"], "It's kept too")
+        let chime = app.buttons["Chime"]
+        bellSoundMenu.tap()
+        try #require(await eventually { chime.exists && chime.isHittable })
+        try await waitUntilStill(chime)
+        #expect(["Singing bowl", "Temple bell", "Chime"].filter { app.buttons[$0].isSelected } == ["Singing bowl"])
+        chime.tap()
+        #expect(try await eventually { "\(bellSoundMenu.label) \(bellSoundMenu.value ?? "")".contains("Chime") })
+        try await Task.sleep(for: .milliseconds(500))
+        try await reveal(endBellSwitch)
+        try await flip(endBellSwitch)
+        keepScreenshot("Timer sheet, bells on")
+        try await closeSheet()
+        #expect(explanation.label == "Starts with a bell. Fades to silence over the last 2 minutes, then a bell.")
         #expect(app.buttons["playButton"].label == "Play", "Nothing starts playing")
+    }
+
+    /// The sound goes on, and only a new length restarts the countdown.
+    @Test func changesWhilePlayingApplyAtOnce() async throws {
+        try await launch(timerMinutes: 10)
+        app.buttons["playButton"].tap()
+        let timeLeft = app.staticTexts["Time left"]
+        try #require(await eventually(within: 15) { timeLeft.exists && timeLeft.label.hasPrefix("9 minutes, 5") })
+        try await openTimerSheet()
+        for name in ["Wake", "Sleep", "Wake"] {
+            try await reveal(app.buttons[name])
+            app.buttons[name].tap()
+            try #require(await eventually { app.buttons[name].isSelected })
+        }
+        try await closeSheet()
+        #expect(timeLeft.label.hasPrefix("9 minutes") && app.buttons["playButton"].label == "Pause")
+        try await openTimerSheet()
+        lengthChoice(20).tap()
+        try await closeSheet()
+        #expect(try await eventually { timeLeft.label.hasPrefix("19 minutes, 5") })
+        #expect(app.buttons["playButton"].label == "Pause", "It never stopped")
     }
 
     /// Only looks at it, because a tap would ask for permission to use the real Health app.
-    @Test func theTimerMenuHasTheHealthSwitch() async throws {
+    @Test func bothSheetsHaveTheHealthSwitch() async throws {
         try await launch()
-        try await openTimerMenu()
-        let healthSwitch = app.buttons["Save to Apple Health"]
-        try await revealInTimerMenu(healthSwitch)
-        #expect(healthSwitch.label == "Save to Apple Health")
-        #expect(healthSwitch.isEnabled && !healthSwitch.isSelected, "It isn't dimmed without a timer")
+        let footer = app.staticTexts[
+            "Saves your listening as Mindful Minutes, with or without a timer. Anything under a minute is skipped."
+        ]
+        func checkSwitch() async throws {
+            try await reveal(healthSwitch)
+            #expect(healthSwitch.label == "Save to Apple Health")
+            #expect(healthSwitch.isEnabled && healthSwitch.value as? String == "0", "It isn't dimmed without a timer")
+            try await reveal(footer)
+        }
+        try await openTimerSheet()
+        try await checkSwitch()
+        try await closeSheet()
+        try await openSettings()
+        try await checkSwitch()
     }
 
-    /// All of it responds to a tap, as the plain picker did.
-    @Test func theTimerMenuOpensFromItsCorners() async throws {
-        try await launch(timerMinutes: 10)
-        let menu = timerMenu.frame
-        for corner in [CGVector(dx: menu.minX + 1, dy: menu.minY + 1), CGVector(dx: menu.maxX - 1, dy: menu.maxY - 1)] {
-            try await openTimerMenu { app.coordinate(withNormalizedOffset: .zero).withOffset(corner).tap() }
-            try await tapInTimerMenu(tenMinutes)
+    /// All of the row opens the sheet, 44 points tall, as wide as the sliders.
+    @Test func theWholeTimerRowOpensTheSheet() async throws {
+        try await launch()
+        let button = timerButton.frame, title = app.staticTexts["Timer"].frame, noise = app.sliders["Noise slider"].frame
+        #expect(button.height >= 43.9 && button.width >= 43.9 && button.minY >= noise.maxY - 0.1)
+        for point in [CGPoint(x: button.maxX - 1, y: button.minY + 1), CGPoint(x: button.minX + 1, y: button.maxY - 1),
+                      CGPoint(x: title.midX, y: title.midY), CGPoint(x: app.frame.midX, y: button.minY + 1),
+                      CGPoint(x: app.frame.midX, y: button.maxY - 1)] {
+            try await openTimerSheet {
+                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
+            }
+            try await closeSheet()
         }
-        #expect(timerMenu.label == "Timer, 10 minutes" && timerMenu.frame == menu)
     }
+
+    /// Leaves out the check that text can grow, as `layersPassTheAccessibilityAudit` does.
+    /// `largestTextSizeReachesEverythingInTheTimerSheet` covers that.
+    @Test(arguments: [0, 20])
+    func theTimerSheetPassesTheAccessibilityAudit(minutes: Int) async throws {
+        try await launch(timerMinutes: minutes, easesIn: true, startsWithBell: true, endsWithBell: true)
+        try await openTimerSheet()
+        try expectNoSheetProblems()
+        // On iOS 18, the title bar lets rows show through, and the audit takes them
+        // for problems. `settingsPassTheAccessibilityAudit` has the same last rows.
+        guard #available(iOS 26, *) else { return }
+        try await reveal(healthSwitch)
+        try expectNoSheetProblems()
+    }
+
+    @Test func largestTextSizeReachesEverythingInTheTimerSheet() async throws {
+        try await launch(timerMinutes: 480, easesIn: true, startsWithBell: true, endsWithBell: true, Self.largestTextSize)
+        for _ in 0..<3 where try await !scrollsClearOfPlayButton(timerButton) {}
+        try await openTimerSheet()
+        keepScreenshot("Timer sheet, largest text")
+        let lengths = [offChoice] + [10, 20, 30, 45, 60, 480].map(lengthChoice) + [customChoice]
+        var heights: [CGFloat] = []
+        for length in lengths {
+            try await reveal(length)
+            heights.append(length.frame.height)
+        }
+        #expect(Set(heights.map { $0.rounded() }).count == 1 && heights[0] < 90, "One line each: \(heights)")
+        for item in [easeInSwitch, startBellSwitch, app.buttons["Timer ending"], endBellSwitch, bellSoundMenu, healthSwitch] {
+            try await reveal(item)
+            #expect(item.frame.minX >= 0 && item.frame.maxX <= app.frame.maxX && item.frame.height > 60, "\(item)")
+            keepScreenshot("Timer sheet, largest text, \(item.identifier)")
+        }
+    }
+
+    // MARK: - Settings
+
+    private var settingsButton: XCUIElement { app.buttons["settingsButton"] }
+
+    private func openSettings() async throws {
+        settingsButton.tap()
+        let bar = app.navigationBars["Settings"]
+        try #require(await eventually { bar.exists })
+        try await waitUntilStill(bar)
+    }
+
+    @Test func theGearOpensSettings() async throws {
+        try await launch()
+        let gear = settingsButton.frame, play = app.buttons["playButton"].frame
+        #expect(settingsButton.label == "Settings")
+        #expect(gear.width >= 43.9 && gear.height >= 43.9)
+        #expect(abs(gear.midX - star.frame.midX) < 0.6 && abs(gear.midY - play.midY) < 0.6)
+        try await openSettings()
+        #expect(app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES 'Version, [0-9.]+'")).firstMatch.exists)
+        keepScreenshot("Settings")
+        try await closeSheet()
+    }
+
+    /// `largestTextSizeFitsInSettings` covers the text size.
+    @Test func settingsPassTheAccessibilityAudit() async throws {
+        try await launch()
+        try await openSettings()
+        try expectNoSheetProblems()
+    }
+
+    @Test func largestTextSizeFitsInSettings() async throws {
+        let version = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Version, '")).firstMatch
+        var heights: [[CGFloat]] = []
+        for arguments in [[], Self.largestTextSize] {
+            try await launch(arguments)
+            try await openSettings()
+            try await reveal(healthSwitch)
+            let height = healthSwitch.frame.height
+            try await reveal(version)
+            heights.append([height, version.frame.height])
+        }
+        keepScreenshot("Settings, largest text")
+        #expect(heights[1][0] > 1.8 * heights[0][0] && heights[1][1] > 1.3 * heights[0][1], "\(heights)")
+    }
+
+    /// Leaves out the check that text can grow. It enlarges the text and then
+    /// reports the rows that this pushes off the screen.
+    private func expectNoSheetProblems() throws {
+        let problems = try auditIssues()
+            .filter { !isFalseAlarm($0) && $0.auditType != .dynamicType }
+            // On iOS 18, the audit misreads a row that the edge of the screen cuts
+            // in two, and can't name it. Without any one of the sections, so that
+            // nothing is cut, it finds nothing. Later versions get all of it right.
+            .filter { issue in
+                if #available(iOS 26, *) { return true }
+                return issue.element != nil || ![.elementDetection, .textClipped].contains(issue.auditType)
+            }
+            .map { "\($0.detailedDescription) [\($0.element.map { "\($0) \($0.frame)" } ?? "no element")]" }
+        #expect(problems.isEmpty, "\(problems.joined(separator: "\n"))")
+    }
+
+    // MARK: - Ease-in
 
     @Test func aSessionEasesInFromTwelveHertz() async throws {
         try await launch(timerMinutes: 10, easesIn: true)
@@ -529,15 +670,15 @@ struct BinaryStarUITests {
 
     /// Compares the whole screen with the switch off and on.
     ///
-    /// With Sleep, the usual text has one line and the longer one has two, as Wake
-    /// always has. The waves give up the height of a line for that. So with Sleep,
-    /// everything should be exactly where Wake puts it without an ease-in.
+    /// The ease-in's text takes a second line, and the waves give up its height.
+    /// So the screen without an ease-in has a start bell, whose text with Wake takes
+    /// two lines too, and then everything should be in exactly the same place.
     @Test(arguments: [(0, false), (10, true), (60, true), (10, false)])
     func theEaseInMovesNothingOnTheMainScreen(minutes: Int, wake: Bool) async throws {
-        func screen(wake: Bool, easesIn: Bool) async throws -> [(name: String, frame: CGRect)] {
-            try await launch(timerMinutes: minutes, wake: wake, easesIn: easesIn)
+        func screen(wake: Bool, easesIn: Bool, startsWithBell: Bool = false) async throws -> [(name: String, frame: CGRect)] {
+            try await launch(timerMinutes: minutes, wake: wake, easesIn: easesIn, startsWithBell: startsWithBell)
             // Where space is tight, the rows move closer together just after launch.
-            try await waitUntilStill(minutes > 0 ? explanation : timerMenu)
+            try await waitUntilStill(minutes > 0 ? explanation : timerButton)
             func flatten(_ element: any XCUIElementSnapshot) -> [(name: String, frame: CGRect)] {
                 let isText = element.identifier == "Timer explanation"
                 // Its words differ, and so does the width of the longer line.
@@ -547,13 +688,13 @@ struct BinaryStarUITests {
             }
             return flatten(try app.snapshot())
         }
-        let before = try await screen(wake: minutes > 0, easesIn: false)
-        let menu = timerMenu.frame
-        // Where the plain picker was, and as tall.
-        #expect(abs(app.frame.maxX - menu.maxX - 24) < 0.01 && (34.3...34.7).contains(menu.height))
+        let before = try await screen(wake: minutes > 0, easesIn: false, startsWithBell: minutes > 0)
+        let button = timerButton.frame
+        // "Off" is so short that its button reaches past its text on both sides.
+        if minutes > 0 { #expect(abs(app.frame.maxX - button.maxX - 24) < 0.01, "In line with the ends of the sliders") }
         let after = try await screen(wake: wake, easesIn: true)
         keepScreenshot("Ease-in, \(minutes) minutes, \(wake ? "Wake" : "Sleep")")
-        #expect(timerMenu.frame == menu)
+        #expect(timerButton.frame == button)
         #expect(after.map(\.name) == before.map(\.name))
         for name in ["layersButton", "favoritesButton", "Beat", "Left ear slider", "Noise slider", "Timer length", "playButton"] {
             #expect(after.contains { $0.name.contains(name) }, "\(name) is among them")
@@ -565,40 +706,6 @@ struct BinaryStarUITests {
                 .allSatisfy { abs($0 - $1) < 0.01 }
             #expect(isSame, "\(old.name) \(old.frame) became \(new.frame)")
         }
-    }
-
-    @Test func largestTextSizeReachesTheEaseInSwitch() async throws {
-        try await launch(timerMinutes: 10, Self.largestTextSize)
-        // Three drags at a time, until the Play button doesn't cover it.
-        for _ in 0..<3 where try await !scrollsClearOfPlayButton(timerMenu) {}
-        try await openTimerMenu()
-        let oneLine = offChoice.frame.height
-        // The open menu is taller than the screen, so the switch needs a scroll.
-        for _ in 0..<4 where !(easeInSwitch.exists && easeInSwitch.isHittable) {
-            tenMinutes.swipeUp()
-            _ = try await eventually(within: 1) { easeInSwitch.exists && easeInSwitch.isHittable }
-        }
-        try #require(easeInSwitch.exists && easeInSwitch.isHittable)
-        try await waitUntilStill(easeInSwitch)
-        keepScreenshot("Timer menu, largest text")
-        let frame = easeInSwitch.frame
-        #expect(frame.minX >= 0 && frame.maxX <= app.frame.maxX && frame.maxY <= app.frame.maxY)
-        #expect(frame.height > 1.4 * oneLine, "It wraps instead of being cut off")
-        // The bells are below it.
-        for bell in [startBellSwitch, endBellSwitch, bellSoundMenu] {
-            try await revealInTimerMenu(bell)
-            #expect(bell.isHittable && bell.frame.minX >= 0 && bell.frame.maxX <= app.frame.maxX && bell.frame.maxY <= app.frame.maxY)
-        }
-        keepScreenshot("Timer menu, bells, largest text")
-        // Getting to the bells can scroll it out of view.
-        for _ in 0..<4 where !(easeInSwitch.exists && easeInSwitch.isHittable) {
-            app.swipeDown()
-            _ = try await eventually(within: 1) { easeInSwitch.exists && easeInSwitch.isHittable }
-        }
-        try #require(easeInSwitch.exists && easeInSwitch.isHittable)
-        try await waitUntilStill(easeInSwitch)
-        try await tapInTimerMenu(easeInSwitch)
-        #expect(try await swipeUpUntil { explanation.exists && explanation.label.hasPrefix("Eases in from 12 Hz over 2.5 minutes.") })
     }
 
     /// The same checks as in `passesTheAccessibilityAudit`, with the same two known issues.
@@ -620,71 +727,56 @@ struct BinaryStarUITests {
     private var customChoice: XCUIElement { app.buttons["Custom…"] }
     private var lengthAlert: XCUIElement { app.alerts["Timer length"] }
 
-    private func lengthChoice(_ minutes: Int) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH '\(minutes) min'")).firstMatch
-    }
-
-    /// Opens the menu, chooses Custom…, types, and taps a button.
+    /// In the open sheet, chooses Custom…, types, and taps a button.
     private func typeLength(_ text: String, thenTap button: String = "Set", placeholder: String? = nil) async throws {
-        try await openTimerMenu()
         customChoice.tap()
         let field = lengthAlert.textFields.firstMatch
         try #require(await eventually { field.exists })
         if let placeholder { #expect(field.placeholderValue == placeholder && ["", placeholder].contains(field.value as? String)) }
         if !text.isEmpty { field.typeText(text) }
         lengthAlert.buttons[button].tap()
-        try #require(await eventually { !lengthAlert.exists && timerMenu.isHittable })
+        try #require(await eventually { !lengthAlert.exists && customChoice.isHittable })
         // A tap that comes while the alert is still closing does nothing.
         try await Task.sleep(for: .milliseconds(500))
     }
 
-    @Test func aCustomLengthStaysInTheMenu() async throws {
+    @Test func aCustomLengthStaysInTheSheet() async throws {
         try await launch()
-        try await openTimerMenu()
+        try await openTimerSheet()
         customChoice.tap()
         try #require(await eventually { lengthAlert.exists })
         #expect(lengthAlert.staticTexts["From 5 to 480 minutes"].exists)
         #expect(app.keyboards.keys["5"].exists && !app.keyboards.keys["a"].exists, "A number pad")
-        keepScreenshot("Timer length alert")
         lengthAlert.buttons["Cancel"].tap()
         try #require(await eventually { !lengthAlert.exists })
         try await Task.sleep(for: .milliseconds(500))
-        #expect(timerMenu.label == "Timer, Off" && !explanation.exists)
+        #expect(offChoice.isSelected)
 
         try await typeLength("25", placeholder: "15")
-        #expect(try await eventually { timerMenu.label == "Timer, 25 minutes" && explanation.exists })
-        try await openTimerMenu()
-        keepScreenshot("Timer menu, custom length")
-        let choices = [offChoice] + [10, 20, 25, 30, 45, 60].map(lengthChoice) + [customChoice, easeInSwitch]
-        #expect(choices.allSatisfy { $0.exists })
-        #expect(choices.map(\.frame.minY) == choices.map(\.frame.minY).sorted(), "They're in order")
-        #expect(choices.filter(\.isSelected).map(\.label) == [lengthChoice(25).label], "Only the current one has a checkmark")
+        try #require(await eventually { lengthChoice(25).exists })
+        keepScreenshot("Timer sheet, custom length")
+        let choices = [offChoice] + [10, 20, 25, 30, 45, 60].map(lengthChoice) + [customChoice]
+        #expect(choices.filter(\.isSelected).map(\.label) == ["25 minutes"])
+        // From left to right, and then down.
+        let places = choices.map { $0.frame.minY.rounded() * 1_000 + $0.frame.minX }
+        #expect(places == places.sorted(), "They're in order")
 
         // It stays after choosing another, until a new one replaces it.
-        try await tapInTimerMenu(tenMinutes)
-        #expect(try await eventually { timerMenu.label == "Timer, 10 minutes" })
-        try await openTimerMenu()
-        #expect(lengthChoice(25).exists && !lengthChoice(25).isSelected)
-        try await tapInTimerMenu(tenMinutes)
+        tenMinutes.tap()
+        #expect(try await eventually { tenMinutes.isSelected && lengthChoice(25).exists && !lengthChoice(25).isSelected })
         try await typeLength("3", placeholder: "10")
-        #expect(try await eventually { timerMenu.label == "Timer, 5 minutes" }, "The nearest limit")
-        try await openTimerMenu()
-        #expect(lengthChoice(5).isSelected && !lengthChoice(25).exists)
-        try await tapInTimerMenu(lengthChoice(5))
+        #expect(try await eventually { lengthChoice(5).isSelected && !lengthChoice(25).exists }, "The nearest limit")
 
         // Cancel, and nothing typed.
         try await typeLength("99", thenTap: "Cancel", placeholder: "5")
         try await typeLength("", placeholder: "5")
-        #expect(timerMenu.label == "Timer, 5 minutes")
-        try await openTimerMenu()
         #expect(lengthChoice(5).isSelected && !lengthChoice(99).exists)
-        try await tapInTimerMenu(lengthChoice(5))
         // A fixed length is only selected, and the custom one stays.
         try await typeLength("30")
-        #expect(try await eventually { timerMenu.label == "Timer, 30 minutes" })
-        try await openTimerMenu()
-        #expect(lengthChoice(30).isSelected && lengthChoice(5).exists)
-        #expect(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '30 min'")).count == 1)
+        #expect(try await eventually { lengthChoice(30).isSelected && lengthChoice(5).exists })
+        #expect(app.buttons.matching(NSPredicate(format: "label == '30 minutes'")).count == 1)
+        try await closeSheet()
+        #expect(timerButton.label == "Timer, 30 minutes" && explanation.exists)
     }
 
     @Test func aNewLengthRestartsTheCountdown() async throws {
@@ -692,10 +784,14 @@ struct BinaryStarUITests {
         try await pauseTimer()
         let reset = app.buttons["Reset timer"], timeLeft = app.staticTexts["Time left"]
         let paused = timeLeft.label
+        try await openTimerSheet()
         try await typeLength("10")
+        try await closeSheet()
         #expect(reset.exists && timeLeft.label == paused, "The same length changes nothing")
+        try await openTimerSheet()
         try await typeLength("12")
-        #expect(try await eventually { timerMenu.label == "Timer, 12 minutes" && !reset.exists && !timeLeft.exists })
+        try await closeSheet()
+        #expect(try await eventually { timerButton.label == "Timer, 12 minutes" && !reset.exists && !timeLeft.exists })
     }
 
     @Test func theLongestTimeLeftStaysOnOneLine() async throws {
@@ -705,7 +801,7 @@ struct BinaryStarUITests {
         let timeLeft = app.staticTexts["Time left"]
         #expect(timeLeft.label.hasPrefix("479 minutes, 5"))
         keepScreenshot("Longest timer")
-        let row = [app.staticTexts["Timer"], timeLeft, app.buttons["Reset timer"], timerMenu].map(\.frame)
+        let row = [app.staticTexts["Timer"], timeLeft, app.buttons["Reset timer"], timerButton].map(\.frame)
         for (left, right) in zip(row, row.dropFirst()) {
             #expect(left.maxX <= right.maxX && abs(left.midY - right.midY) < 1, "Side by side")
         }
@@ -1211,9 +1307,10 @@ struct BinaryStarUITests {
         try #require(await eventually { !app.buttons["Close"].exists && layersButton.isHittable })
     }
 
+    private func flip(_ name: String) async throws { try await flip(pairSwitch(name)) }
+
     /// Only the switch itself responds to a tap, not the rest of its row.
-    private func flip(_ name: String) async throws {
-        let control = pairSwitch(name)
+    private func flip(_ control: XCUIElement) async throws {
         try await waitUntilStill(control)
         let before = control.value as? String
         control.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -40, dy: 0)).tap()

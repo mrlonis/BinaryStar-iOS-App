@@ -106,7 +106,10 @@ struct BeatReadoutTests {
     /// Two explanations gain a letter or two when there are several pairs.
     @Test func theTimerExplanationKeepsItsHeightAtOrdinaryTextSizes() {
         func text(_ pairs: [TonePair]) -> some View {
-            Text(SessionEnding.wake.explanation(for: pairs)).font(.footnote)
+            var settings = Settings()
+            settings.sound = Sound(left: pairs[0].left, right: pairs[0].right, noiseLevel: 0, noiseType: .pink, extraPairs: Array(pairs.dropFirst()))
+            settings.ending = .wake
+            return Text(settings.sessionExplanation).font(.footnote)
         }
         for size in DynamicTypeSize.allCases where !size.isAccessibilitySize {
             for width in widths {

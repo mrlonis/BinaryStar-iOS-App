@@ -12,7 +12,7 @@ import Synchronization
 nonisolated enum SessionEnding: UInt8, Sendable, AtomicRepresentable {
     /// Fades everything to silence.
     case sleep
-    /// Widens the beat, then fades out.
+    /// Speeds up the beat, then fades out.
     case wake
 
     // Computed rather than stored, for the reason given in BinauralGenerator.
@@ -40,21 +40,6 @@ nonisolated enum SessionEnding: UInt8, Sendable, AtomicRepresentable {
         let progress = (Self.wakeRampDuration - remaining) / (Self.wakeRampDuration - Self.wakeFadeDuration)
         let clamped = max(0, min(1, progress))
         return clamped * clamped * (3 - 2 * clamped)
-    }
-}
-
-nonisolated extension SessionEnding {
-    /// What this ending does to these pairs, for under the timer.
-    func explanation(for pairs: [TonePair]) -> String {
-        let isOnePair = pairs.count == 1
-        return switch self {
-        case .sleep:
-            "Fades to silence over the last 2 minutes."
-        case .wake where pairs.allSatisfy({ $0.atWake == $0 }):
-            "Fades out over the last 10 seconds. The \(isOnePair ? "beat is" : "beats are") already 16 Hz or faster."
-        case .wake:
-            "Widens the \(isOnePair ? "beat" : "beats") to 16 Hz over the last 3 minutes, then fades out."
-        }
     }
 }
 

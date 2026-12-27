@@ -384,22 +384,3 @@ private struct SeededGenerator: RandomNumberGenerator {
         return value ^ (value >> 31)
     }
 }
-
-struct WakeExplanationTests {
-    @Test func wakeNamesOneBeatOrSeveral() {
-        let widens = pair(200, 206)
-        let stays = pair(500, 530)
-        let onlyFades = "Fades out over the last 10 seconds. "
-        for (pairs, text) in [
-            ([widens], "Widens the beat to 16 Hz over the last 3 minutes, then fades out."),
-            ([stays], onlyFades + "The beat is already 16 Hz or faster."),
-            ([widens, pair(300, 310)], "Widens the beats to 16 Hz over the last 3 minutes, then fades out."),
-            ([stays, widens], "Widens the beats to 16 Hz over the last 3 minutes, then fades out."),
-            ([stays, pair(300, 316)], onlyFades + "The beats are already 16 Hz or faster."),
-            ([stays, stays, stays], onlyFades + "The beats are already 16 Hz or faster."),
-        ] {
-            #expect(SessionEnding.wake.explanation(for: pairs) == text)
-            #expect(SessionEnding.sleep.explanation(for: pairs) == "Fades to silence over the last 2 minutes.")
-        }
-    }
-}

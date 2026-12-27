@@ -31,7 +31,7 @@ nonisolated struct Settings: Equatable, Sendable {
             if !Self.timerOptions.contains(timerMinutes) { customTimerMinutes = timerMinutes }
         }
     }
-    /// The last length that wasn't one of the fixed choices, so that the menu can
+    /// The last length that wasn't one of the fixed choices, so that the Timer sheet can
     /// go on offering it. 0 until there is one.
     private(set) var customTimerMinutes = 0
     var ending = SessionEnding.sleep
@@ -64,7 +64,7 @@ nonisolated struct Settings: Equatable, Sendable {
         TonePair(left: leftFrequency, right: rightFrequency)
     }
 
-    /// The lengths in the menu, in order: the fixed ones, and the custom one if there is one.
+    /// The lengths in the Timer sheet, in order: the fixed ones, and the custom one if there is one.
     var timerChoices: [Int] {
         Set(Self.timerOptions + [customTimerMinutes]).sorted()
     }
@@ -125,7 +125,7 @@ nonisolated extension Settings {
         if let volume = Self.number(Key.toneVolume, in: defaults) { toneVolume = volume }
         update(&noiseLevel, from: Key.noiseLevel)
         noiseType = NoiseType(rawValue: UInt8(clamping: defaults.integer(forKey: Key.noiseType))) ?? .pink
-        // Choosing the custom length first leaves it in the menu.
+        // Choosing the custom length first leaves it among the choices.
         timerMinutes = defaults.integer(forKey: Key.customTimerMinutes)
         timerMinutes = defaults.integer(forKey: Key.timerMinutes)
         ending = SessionEnding(rawValue: UInt8(clamping: defaults.integer(forKey: Key.ending))) ?? .sleep
