@@ -132,7 +132,18 @@ struct SettingsTests {
         settings.leftFrequency = 5
         settings.rightFrequency = 9_999
         settings.noiseLevel = 3
-        settings.timerMinutes = 7
+        settings.timerMinutes = 4
+        #expect(settings.leftFrequency == 40)
+        #expect(settings.rightFrequency == 1_000)
+        #expect(settings.noiseLevel == 1)
+        #expect(settings.timerMinutes == 0)
+    }
+
+    @Test func storedValuesOutOfRangeAreCorrectedToo() {
+        for (key, value) in [("leftFrequency", 5.0), ("rightFrequency", 9_999), ("noiseLevel", 3), ("timerMinutes", 4)] {
+            defaults.set(value, forKey: key)
+        }
+        let settings = Settings(from: defaults)
         #expect(settings.leftFrequency == 40)
         #expect(settings.rightFrequency == 1_000)
         #expect(settings.noiseLevel == 1)

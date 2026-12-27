@@ -66,7 +66,8 @@ struct ContentView: View {
     }
 
     /// The waves grow into spare height. When even the smallest waves don't
-    /// fit, the spacing, the beat text, and the Play button shrink a little.
+    /// fit, the spacing, the beat text, and the Play button shrink a little, and
+    /// the waves lose their labels if that still isn't enough.
     private func rows(filling height: CGFloat) -> some View {
         GrowingStack(
             spacing: 12,
@@ -86,6 +87,7 @@ struct ContentView: View {
             Group {
                 FrequencySelector(title: "Left ear", color: .leftEar, frequency: $player.settings.leftFrequency)
                 FrequencySelector(title: "Right ear", color: .rightEar, frequency: $player.settings.rightFrequency)
+                ToneSlider(volume: $player.settings.toneVolume)
                 NoiseSlider(
                     type: $player.settings.noiseType,
                     level: $player.settings.noiseLevel,

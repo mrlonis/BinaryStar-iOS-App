@@ -34,6 +34,7 @@ nonisolated final class ToneControls: Sendable {
     private let rightFrequency: Atomic<Double>
     private let secondPair: Atomic<ExtraTones>
     private let thirdPair: Atomic<ExtraTones>
+    private let toneVolume: Atomic<Double>
     private let noise: Atomic<Noise>
     private let ending: Atomic<SessionEnding>
     private let easesIn: Atomic<Bool>
@@ -57,6 +58,7 @@ nonisolated final class ToneControls: Sendable {
         rightFrequency = Atomic(settings.rightFrequency)
         secondPair = Atomic(ExtraTones(pair: settings.secondPair.playing))
         thirdPair = Atomic(ExtraTones(pair: settings.thirdPair.playing))
+        toneVolume = Atomic(settings.toneVolume)
         noise = Atomic(Noise(type: settings.noiseType, level: settings.noiseLevel))
         ending = Atomic(settings.ending)
         easesIn = Atomic(settings.easesIn)
@@ -69,6 +71,7 @@ nonisolated final class ToneControls: Sendable {
         rightFrequency.store(settings.rightFrequency, ordering: .relaxed)
         secondPair.store(ExtraTones(pair: settings.secondPair.playing), ordering: .relaxed)
         thirdPair.store(ExtraTones(pair: settings.thirdPair.playing), ordering: .relaxed)
+        toneVolume.store(settings.toneVolume, ordering: .relaxed)
         noise.store(Noise(type: settings.noiseType, level: settings.noiseLevel), ordering: .relaxed)
         ending.store(settings.ending, ordering: .relaxed)
         easesIn.store(settings.easesIn, ordering: .relaxed)
@@ -148,6 +151,7 @@ nonisolated final class ToneControls: Sendable {
             ),
             secondPair: secondPair.load(ordering: .relaxed).pair,
             thirdPair: thirdPair.load(ordering: .relaxed).pair,
+            toneVolume: toneVolume.load(ordering: .relaxed),
             noiseLevel: noise.level,
             noiseType: noise.type,
             ending: ending.load(ordering: .relaxed),

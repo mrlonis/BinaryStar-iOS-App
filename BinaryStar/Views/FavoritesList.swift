@@ -237,8 +237,8 @@ private struct FavoriteRow: View {
 
 /// A sound's values, with each ear in its own color.
 ///
-/// One pair shares a line with the noise. Several pairs get a line each, and so
-/// does the noise.
+/// One pair shares a line with the levels. Several pairs get a line each, and so
+/// do the levels.
 private struct SoundText: View {
     let sound: Sound
 
@@ -247,7 +247,7 @@ private struct SoundText: View {
         let tones = sound.extraPairs.reduce(sound.pairs[0].coloredText) { text, pair in
             Text("\(text)\(separator)\(pair.coloredText)")
         }
-        Text("\(tones)\(separator)\(sound.noiseText)")
+        Text("\(tones)\(separator)\(sound.levelText)")
             .font(.subheadline)
             .foregroundStyle(Color.secondary)
     }

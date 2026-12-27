@@ -4,11 +4,12 @@ A SwiftUI binaural beats app for iPhone, iOS 18 and later. No packages. Folders 
 
 ## Which files to open
 
-Open only the rows a change needs. Search with `grep` for an existing helper before writing one. Don't read all the tests: open the matching file, and in `BinaryStarUITests.swift` (over 1,400 lines) find the `// MARK:` section and read only that.
+Open only the rows a change needs. Search with `grep` for an existing helper before writing one. Don't read all the tests: open the matching file, and in `BinaryStarUITests.swift` (over 1,700 lines) find the `// MARK:` section and read only that.
 
 | Change | App files, in `BinaryStar/` | Tests, in `BinaryStarTests/` |
 |---|---|---|
 | Tones, fades, timer in samples | `Audio/BinauralGenerator` | `BinauralGeneratorTests`, `OnePairRecordingTests` |
+| Tone volume | `Audio/BinauralGenerator`, `Model/Settings`, `Views/ToneSlider` | `ToneVolumeTests` |
 | Noise sounds and switching | `Audio/*Noise`, `Audio/NoiseMix`, `Model/NoiseType` | `NoiseTypeTests`, `NoiseSwitchTests`, `OceanWaveTests` |
 | Extra pairs (Layers), clashes | `Model/ExtraPair`, `Audio/PairMix`, `Views/Layers*` | `ExtraPairTests`, `PairTests`, `LayersButtonTests` |
 | Sleep, Wake | `Model/SessionEnding` | `SessionEndingTests` |
@@ -21,7 +22,8 @@ Open only the rows a change needs. Search with `grep` for an existing helper bef
 | Beat text | `Model/Beat`, `Model/Beats`, `Views/BeatReadout` | `BeatsTests`, `ModelTests` |
 | Main screen layout | `ContentView`, `Views/GrowingStack` | `GrowingStackTests` |
 | Waves | `Model/WaveTraces`, `Views/WaveDisplay` | `WaveTracesTests`, `WaveDisplayTests` |
-| Timer, noise and ear controls | `Views/TimerControl`, `Views/NoiseSlider`, `Views/FrequencySelector` | `EaseInTests`, `NoiseSliderTests` |
+| Timer lengths and menu | `Model/Settings`, `Views/TimerControl` | `TimerLengthTests`, `EaseInTests` |
+| Noise and ear controls | `Views/NoiseSlider`, `Views/FrequencySelector` | `NoiseSliderTests` |
 
 `SignalAnalysis.swift` has the shared audio test helpers: `Recorder`, `NoiseRecorder`, and frequency and level measurements.
 
@@ -39,6 +41,7 @@ Test one or more suites, by struct name and not file name:
 xcodebuild test-without-building -scheme BinaryStar -derivedDataPath /tmp/BinaryStar -parallel-testing-enabled NO -destination 'platform=iOS Simulator,name=iPhone SE (3rd generation),OS=18.0' -only-testing:BinaryStarTests/BeatsTests > /tmp/BinaryStar/test.log 2>&1; echo "exit $?"; grep -E 'Test run with|recorded an issue|error:|\*\* TEST' /tmp/BinaryStar/test.log | tail -30
 ```
 
+- The table lists test files, and many hold several suites with other names. Get the names with `grep '^struct' BinaryStarTests/<File>.swift`. For example, the `NoiseTypeTests` suite is in `ModelTests.swift`, while `NoiseTypeTests.swift` holds `NoiseSourceTests` and `NoiseLevelTests`. Check that the number of tests that ran makes sense.
 - One UI test: `-only-testing:'BinaryStarUITests/BinaryStarUITests/resetIsEasyToTap()'`. Keep the parentheses, and argument labels as in `name(minutes:)`. Without them nothing runs and it still says it succeeded, so look for `Test run with` and the count.
 - The four phones: `iPhone SE (3rd generation)` and `iPhone 13 mini` with `OS=18.0`, `iPhone 17e` and `iPhone 18 Pro` with `OS=27.3`.
 - Full run: repeat `-destination` for each phone, and use a separate log for each command.
@@ -74,5 +77,11 @@ Follow this unless the prompt asks for something else.
 - Settings reach the audio thread only through the atomics in `ToneControls`. Values that must change together share one atomic.
 - Every audible change is smoothed, with no clicks or jumps, even when changed again partway through a fade.
 - One pair of tones must sound exactly as before. Don't re-record `OnePairRecordingTests` to make it pass.
-- Stored keys and `NoiseType` numbers never change. Missing or bad stored values fall back to a default and never crash.
+- The app hasn't been released, so stored data may change freely until it is, with nothing to migrate. Missing or bad stored values must still never crash it: settings fall back to a default, and a favorite with one is skipped.
 - Tests can't tell how something sounds or behaves on a real iPhone. Say so in the pull request, with what to listen for.
+- The left and right tones never mix.
+- Nothing on screen flashes or pulses at the beat rate, because it could trigger seizures.
+- No text claims that the app improves health or causes a mental state. The brainwave labels in `Model/Beat`, such as "Theta · Deep meditation", are the one exception: they name the ranges and aren't promises, so keep them as they are.
+- The app is always dark, and supports VoiceOver, Dynamic Type, and Reduce Motion.
+- All sound is generated in code, with no audio files, and only Apple frameworks are used.
+- Work on a branch and open a pull request. Never push to `main`.

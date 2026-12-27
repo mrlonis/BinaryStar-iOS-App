@@ -158,7 +158,7 @@ struct EaseInSettingsTests {
         let data = try #require(defaults.data(forKey: "favorites"))
         let entries = try #require(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
         let sound = try #require(entries.first?["sound"] as? [String: Any])
-        #expect(Set(sound.keys) == ["left", "right", "noiseLevel", "noiseType"])
+        #expect(Set(sound.keys) == ["left", "right", "toneVolume", "noiseLevel", "noiseType", "extraPairs"])
 
         for easesIn in [false, true] {
             settings.easesIn = easesIn

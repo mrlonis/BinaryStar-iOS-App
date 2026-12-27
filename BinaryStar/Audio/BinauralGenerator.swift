@@ -12,6 +12,8 @@ nonisolated struct ToneTargets: Equatable, Sendable {
     /// Nil while the pair is off.
     var secondPair: TonePair?
     var thirdPair: TonePair?
+    /// 0.1 to 1. The same for every tone in both ears.
+    var toneVolume = 1.0
     /// 0 to 1.
     var noiseLevel = 0.2
     var noiseType = NoiseType.pink
@@ -32,8 +34,8 @@ nonisolated struct BinauralGenerator {
     // Computed rather than stored, because Swift can initialize stored statics
     // lazily behind a lock, and the first use would be on the audio thread.
 
-    /// Peak level of an ear's tones together, where 1.0 is the loudest possible
-    /// sample. One tone gets all of it, and more share it.
+    /// Peak level of an ear's tones together at full volume, where 1.0 is the
+    /// loudest possible sample. One tone gets all of it, and more share it.
     static var toneLevel: Double { 0.25 }
     /// Average (RMS) level of pink noise at 100%. `NoiseType` has the other
     /// sounds' levels. Peaks reach `noiseCap` about once in several minutes, so
@@ -46,6 +48,9 @@ nonisolated struct BinauralGenerator {
     static var smoothingDuration: Double { 0.05 }
     /// How long the second or third pair takes to fade in or out.
     static var pairFadeDuration: Double { 1.5 }
+    /// How long the tone volume would take to go from 0 to 1. A small move of the
+    /// slider is over at once, but a favorite can't make the volume jump.
+    static var toneVolumeDuration: Double { 1 }
     /// How long one kind of noise takes to fade into another. If the level
     /// changes at the same time, it takes this long too.
     static var noiseSwitchDuration: Double { 1 }
@@ -70,6 +75,7 @@ nonisolated struct BinauralGenerator {
     private var left: Ear
     private var right: Ear
     private var pairMix: PairMix
+    private var toneVolume: RateLimited
     private var noiseLevel: LinearRamp
     private var noiseMix: NoiseMix
     /// The sound that was last asked for. The mix may still be on its way there.
@@ -97,6 +103,7 @@ nonisolated struct BinauralGenerator {
         left = Ear(frequency: targets.tones.left, sampleRate: sampleRate, noiseSeed: Self.noiseSeeds.left)
         right = Ear(frequency: targets.tones.right, sampleRate: sampleRate, noiseSeed: Self.noiseSeeds.right)
         pairMix = PairMix(sampleRate: sampleRate)
+        toneVolume = RateLimited(targets.toneVolume, fullRangeDuration: Self.toneVolumeDuration, sampleRate: sampleRate)
         noiseLevel = LinearRamp(targets.noiseLevel, duration: Self.smoothingDuration, sampleRate: sampleRate)
         noiseMix = NoiseMix(targets.noiseType, sampleRate: sampleRate)
         noiseType = targets.noiseType
@@ -131,6 +138,7 @@ nonisolated struct BinauralGenerator {
             Self.tune(&left.second, &right.second, to: targets.secondPair, isAudible: false)
             Self.tune(&left.third, &right.third, to: targets.thirdPair, isAudible: false)
             pairMix.jump(second: isSecondOn, third: isThirdOn)
+            toneVolume.jump(to: targets.toneVolume)
             noiseLevel.jump(to: targets.noiseLevel)
             noiseMix.jump(to: targets.noiseType)
             // An ocean that was playing before begins again with a new wave.
@@ -167,6 +175,8 @@ nonisolated struct BinauralGenerator {
 
             pairMix.move(second: isSecondOn, third: isThirdOn)
             let tones = pairMix.levels
+            toneVolume.move(toward: targets.toneVolume)
+            let volume = toneVolume.value
 
             let gain = sCurve(fade) * sessionGain.value
             let level = noiseLevel.next()
@@ -176,8 +186,8 @@ nonisolated struct BinauralGenerator {
             Self.run(&surfClock, &left.noise.oceanSurf, &right.noise.oceanSurf,
                      isAudible: level > 0 && noiseMix.oceanSurf.gain > 0)
             let shift = BeatShift(wakeAmount: wakeGlide.value, easeInAmount: easeInGlide.value)
-            leftOutput[frame] = Float(gain * left.next(tones, noiseLevel: level, noiseMix, shift))
-            rightOutput[frame] = Float(gain * right.next(tones, noiseLevel: level, noiseMix, shift))
+            leftOutput[frame] = Float(gain * left.next(tones, volume: volume, noiseLevel: level, noiseMix, shift))
+            rightOutput[frame] = Float(gain * right.next(tones, volume: volume, noiseLevel: level, noiseMix, shift))
             frame += 1
         }
 
@@ -261,11 +271,15 @@ private nonisolated struct Ear {
         noise = NoiseSources(seed: noiseSeed, sampleRate: sampleRate)
     }
 
-    /// Tones from pairs that are off aren't generated.
-    mutating func next(_ levels: PairMix.Levels, noiseLevel: Double, _ mix: NoiseMix, _ shift: BeatShift) -> Double {
+    /// Tones from pairs that are off aren't generated. The volume is only for the tones.
+    mutating func next(
+        _ levels: PairMix.Levels, volume: Double, noiseLevel: Double, _ mix: NoiseMix, _ shift: BeatShift
+    ) -> Double {
         var tones = first.next(shift) * levels.first
         if levels.second > 0 { tones += second.next(shift) * levels.second }
         if levels.third > 0 { tones += third.next(shift) * levels.third }
+        // A volume of 1 changes nothing at all.
+        tones *= volume
 
         guard noiseLevel > 0 else { return tones }
         let cap = BinauralGenerator.noiseCap

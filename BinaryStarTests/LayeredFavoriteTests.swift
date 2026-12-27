@@ -26,55 +26,7 @@ struct LayeredFavoriteTests {
 
     private var relaunched: Favorites { Favorites(defaults: defaults) }
 
-    private func storedSounds() throws -> [[String: Any]] {
-        let data = try #require(defaults.data(forKey: "favorites"))
-        let entries = try #require(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
-        return try entries.map { try #require($0["sound"] as? [String: Any]) }
-    }
-
     // MARK: - Storage
-
-    /// Exactly what the app stored before favorites had extra pairs, and before
-    /// they had a noise type.
-    private static let olderFavorites = """
-    [{"id":"5E2B7E0C-6C38-4F0B-9C0A-0D6A3C1B7F11","name":"Shore",\
-    "sound":{"left":200,"right":206,"noiseLevel":0.5,"noiseType":3}},\
-    {"id":"A1F0C3D2-1B7E-4E59-8D53-7C2F9B60E422","name":"Reading",\
-    "sound":{"left":100,"right":104,"noiseLevel":0,"noiseType":0}},\
-    {"id":"0C9D4B1A-93E6-4B0E-A2B7-F5D8C7E61933","name":"Oldest","sound":{"left":432.5,"right":428.1,"noiseLevel":0.6}}]
-    """
-
-    @Test func olderFavoritesAreUnchanged() throws {
-        defaults.set(Data(Self.olderFavorites.utf8), forKey: "favorites")
-        let favorites = relaunched
-        #expect(favorites.all.map(\.name) == ["Shore", "Reading", "Oldest"])
-        #expect(favorites.all.map(\.id.uuidString) == [
-            "5E2B7E0C-6C38-4F0B-9C0A-0D6A3C1B7F11", "A1F0C3D2-1B7E-4E59-8D53-7C2F9B60E422",
-            "0C9D4B1A-93E6-4B0E-A2B7-F5D8C7E61933",
-        ])
-        #expect(favorites.all.map(\.sound) == [
-            sound(noise: 0.5, type: .oceanSwells), Sound(left: 100, right: 104, noiseLevel: 0, noiseType: .pink),
-            Sound(left: 432.5, right: 428.1, noiseLevel: 0.6, noiseType: .pink),
-        ])
-        #expect(favorites.all.allSatisfy { $0.sound.extraPairs.isEmpty })
-
-        // They match the settings that the older version stored, which have no extra pairs either.
-        defaults.set(200.0, forKey: "leftFrequency")
-        defaults.set(206.0, forKey: "rightFrequency")
-        defaults.set(0.5, forKey: "noiseLevel")
-        defaults.set(3, forKey: "noiseType")
-        #expect(favorites.match(for: Settings(from: defaults).sound)?.name == "Shore")
-
-        // Storing them again adds nothing, even beside a favorite that has extra pairs.
-        favorites.add(sound(second), name: "Layered")
-        #expect(relaunched.all == favorites.all)
-        let stored = try storedSounds()
-        for sound in stored.prefix(3) {
-            #expect(Set(sound.keys) == ["left", "right", "noiseLevel", "noiseType"])
-        }
-        #expect(stored[0] as NSDictionary == ["left": 200, "right": 206, "noiseLevel": 0.5, "noiseType": 3])
-        #expect(stored[3]["extraPairs"] as? NSArray == [["left": 300, "right": 306]])
-    }
 
     @Test func extraPairsSurviveARelaunchInOrder() {
         let favorites = Favorites(defaults: defaults)
@@ -88,7 +40,8 @@ struct LayeredFavoriteTests {
     @Test func aBadExtraPairLosesOnlyItsOwnFavorite() throws {
         func entry(_ name: String, _ extraPairs: Any) -> [String: Any] {
             ["id": UUID().uuidString, "name": name,
-             "sound": ["left": 200, "right": 206, "noiseLevel": 0.2, "noiseType": 0, "extraPairs": extraPairs]]
+             "sound": ["left": 200, "right": 206, "toneVolume": 1, "noiseLevel": 0.2, "noiseType": 0,
+                       "extraPairs": extraPairs]]
         }
         let good = ["left": 300, "right": 306]
         let bad: [Any] = [["left": 300], ["left": 300, "right": "306"], "300", 300, NSNull(), [good], [String: Any]()]

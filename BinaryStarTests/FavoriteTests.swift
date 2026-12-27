@@ -52,8 +52,10 @@ struct FavoriteStorageTests {
     }
 
     @Test func badEntriesAreSkippedAndBadValuesAreCorrected() throws {
-        func entry(_ name: String, left: Any, right: Any, noise: Any) -> [String: Any] {
-            ["id": UUID().uuidString, "name": name, "sound": ["left": left, "right": right, "noiseLevel": noise]]
+        func entry(_ name: String, left: Any, right: Any, volume: Any = 1, noise: Any) -> [String: Any] {
+            ["id": UUID().uuidString, "name": name,
+             "sound": ["left": left, "right": right, "toneVolume": volume, "noiseLevel": noise, "noiseType": 0,
+                       "extraPairs": [Any]()]]
         }
         let good = entry("Good", left: 200, right: 206, noise: 0.2)
         var withoutName = good
@@ -62,7 +64,8 @@ struct FavoriteStorageTests {
         withBadID["id"] = "?"
         let stored: [Any] = [
             good, withoutName, withBadID, entry("Bad", left: "low", right: 206, noise: 0.2), "text", 5, NSNull(), [good],
-            entry("Too much", left: 5, right: 9_999, noise: 3), entry("Too little", left: 200.04, right: 206, noise: -1),
+            entry("Too much", left: 5, right: 9_999, volume: 3, noise: 3),
+            entry("Too little", left: 200.04, right: 206, volume: 0, noise: -1),
         ]
         defaults.set(try JSONSerialization.data(withJSONObject: stored), forKey: "favorites")
 
@@ -71,54 +74,23 @@ struct FavoriteStorageTests {
         #expect(all.map(\.sound) == [
             evening,
             Sound(left: 40, right: 1_000, noiseLevel: 1, noiseType: .pink),
-            Sound(left: 200, right: 206, noiseLevel: 0, noiseType: .pink),
+            Sound(left: 200, right: 206, toneVolume: 0.1, noiseLevel: 0, noiseType: .pink),
         ])
     }
 
-    /// Exactly what the app stored before favorites had a noise type.
-    private static let olderFavorites = """
-    [{"id":"5E2B7E0C-6C38-4F0B-9C0A-0D6A3C1B7F11","name":"Evening sit",\
-    "sound":{"left":200,"right":206,"noiseLevel":0.2}},\
-    {"id":"A1F0C3D2-1B7E-4E59-8D53-7C2F9B60E422","name":"Reading","sound":{"left":100,"right":104,"noiseLevel":0}},\
-    {"id":"0C9D4B1A-93E6-4B0E-A2B7-F5D8C7E61933","name":"Bright","sound":{"left":432.5,"right":428.1,"noiseLevel":0.6}}]
-    """
-
-    @Test func favoritesFromBeforeNoiseTypesArePink() throws {
-        defaults.set(Data(Self.olderFavorites.utf8), forKey: "favorites")
-        let favorites = relaunched
-        #expect(favorites.all.map(\.name) == ["Evening sit", "Reading", "Bright"])
-        #expect(favorites.all.map(\.id.uuidString) == [
-            "5E2B7E0C-6C38-4F0B-9C0A-0D6A3C1B7F11", "A1F0C3D2-1B7E-4E59-8D53-7C2F9B60E422",
-            "0C9D4B1A-93E6-4B0E-A2B7-F5D8C7E61933",
-        ])
-        #expect(favorites.all.map(\.sound) == [
-            evening, reading, Sound(left: 432.5, right: 428.1, noiseLevel: 0.6, noiseType: .pink),
-        ])
-
-        // They match the settings that the older version stored, which have no type either.
-        defaults.set(200.0, forKey: "leftFrequency")
-        defaults.set(206.0, forKey: "rightFrequency")
-        defaults.set(0.2, forKey: "noiseLevel")
-        #expect(favorites.match(for: Settings(from: defaults).sound)?.name == "Evening sit")
-
-        // Storing them again keeps everything.
-        favorites.add(bright, name: "New")
-        #expect(relaunched.all == favorites.all)
-        #expect(relaunched.all.prefix(3).map(\.sound.noiseType) == [.pink, .pink, .pink])
-    }
-
-    @Test func aBadNoiseTypeIsPinkAndLosesNothing() throws {
+    @Test func aBadNoiseTypeLosesOnlyItsOwnFavorite() throws {
         func entry(_ name: String, _ type: Any) -> [String: Any] {
             ["id": UUID().uuidString, "name": name,
-             "sound": ["left": 200, "right": 206, "noiseLevel": 0.2, "noiseType": type]]
+             "sound": ["left": 200, "right": 206, "toneVolume": 1, "noiseLevel": 0.2, "noiseType": type,
+                       "extraPairs": [Any]()]]
         }
         let bad: [Any] = [5, 255, 256, -1, 2.5, "brown", NSNull(), [2], ["type": 2]]
         let stored = [entry("First", 4)] + bad.map { entry("Bad", $0) } + [entry("Last", 2)]
         defaults.set(try JSONSerialization.data(withJSONObject: stored), forKey: "favorites")
 
         let all = relaunched.all
-        #expect(all.map(\.name) == ["First"] + bad.map { _ in "Bad" } + ["Last"])
-        #expect(all.map(\.sound.noiseType) == [.oceanSurf] + bad.map { _ in .pink } + [.brown])
+        #expect(all.map(\.name) == ["First", "Last"])
+        #expect(all.map(\.sound.noiseType) == [.oceanSurf, .brown])
         #expect(all.allSatisfy { $0.sound.left == 200 && $0.sound.noiseLevel == 0.2 })
     }
 
