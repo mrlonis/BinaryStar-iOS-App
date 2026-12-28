@@ -98,7 +98,7 @@ Follow this unless the prompt asks for something else.
 - The left and right tones never mix.
 - Nothing on screen flashes or pulses at the beat rate, because it could trigger seizures.
 - No text claims that the app improves health or causes a mental state. The brainwave labels in `Model/Beat`, such as "Theta · Deep meditation", are the one exception: they name the ranges and aren't promises, so keep them as they are.
-- The app only writes Mindful Minutes to Apple Health, and never reads or asks to read Health data. Tests use `FakeHealth`, never the real store or its permission sheet.
+- The app only writes Mindful Minutes to Apple Health, and never reads or asks to read Health data. Info.plist still needs NSHealthShareUsageDescription, because Apple refuses uploads without it. Tests use `FakeHealth`, never the real store or its permission sheet.
 - The app requests an age range only where a law requires it, and never uses, stores, or logs the answer. Tests use `FakeAgeRange`, never Apple's service or its sheet.
 - If the app starts to store, send, or read anything new, update `docs/privacy.html` in the same pull request, and tell me to check the privacy answers in App Store Connect.
 - A phrase for Siri can hold only one parameter, and must include the app's name as `\(.applicationName)`.
