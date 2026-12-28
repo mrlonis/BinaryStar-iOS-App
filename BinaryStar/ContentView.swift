@@ -36,9 +36,11 @@ struct ContentView: View {
 
     var body: some View {
         GeometryReader { screen in
+            let controls = WindowControls(over: screen)
             // Always measured with the full-size Play button. Otherwise shrinking
             // the button would make room for it to grow back.
-            let height = screen.size.height - PlayButton.regularSize - 4 * Self.verticalPadding
+            let height = screen.size.height - controls.top - controls.bottom
+                - PlayButton.regularSize - 4 * Self.verticalPadding
             ScrollView {
                 rows(filling: height)
                     .onGeometryChange(for: Bool.self) { $0.size.height > height + 0.5 } action: { isTight = $0 }
@@ -46,6 +48,7 @@ struct ContentView: View {
                     .padding(.vertical, Self.verticalPadding)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .safeAreaPadding(.top, controls.top)
             // Stays in reach at every text size while the rest scrolls.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 PlayButton(
@@ -58,9 +61,10 @@ struct ContentView: View {
                 // move the button or make the bar taller.
                 .overlay(alignment: .trailing) {
                     SettingsButton { openSheet = .settings }
-                        .padding(.trailing, Self.buttonMargin)
+                        .padding(.trailing, controls.trailing + Self.buttonMargin)
                 }
                 .padding(.vertical, Self.verticalPadding)
+                .padding(.bottom, controls.bottom)
                 .background(.black)
             }
         }

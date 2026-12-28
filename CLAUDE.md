@@ -27,6 +27,7 @@ Open only the rows a change needs. Search with `grep` for an existing helper bef
 | Favorites | `Favorites`, `Model/Favorite`, `Views/Favorites*` | `FavoriteTests`, `LayeredFavoriteTests` |
 | Beat text | `Model/Beat`, `Model/Beats`, `Views/BeatReadout` | `BeatsTests`, `ModelTests` |
 | Main screen layout, which sheet is open | `ContentView`, `Views/GrowingStack` | `GrowingStackTests` |
+| Space for the buttons iPadOS draws over the window | `Views/WindowControls`, `ContentView` | `WindowControlsTests` |
 | Waves | `Model/WaveTraces`, `Views/WaveDisplay` | `WaveTracesTests`, `WaveDisplayTests` |
 | Timer row | `Views/TimerControl` | `TimerSheetTests` |
 | Timer sheet, lengths | `Views/TimerSheet`, `Views/ChoiceGrid`, `Model/Settings` | `TimerSheetTests`, `TimerLengthTests` |
