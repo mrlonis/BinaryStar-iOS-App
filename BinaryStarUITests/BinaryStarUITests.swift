@@ -622,6 +622,20 @@ struct BinaryStarUITests {
         keepScreenshot("Shortcuts button, largest text")
     }
 
+    /// Doesn't tap it, because that would open Safari and need the web.
+    @Test func thePrivacyPolicyLinkIsEasyToReach() async throws {
+        for arguments in [[], Self.largestTextSize] {
+            try await launch(arguments)
+            try await openSettings()
+            let link = app.links["Privacy Policy"]
+            try await reveal(link)
+            #expect(link.isHittable && link.label == "Privacy Policy")
+            #expect(link.frame.height >= 43.9 && link.frame.width > 0.7 * app.frame.width, "\(link.frame)")
+            #expect(link.frame.minX >= 0 && link.frame.maxX <= app.frame.maxX)
+        }
+        keepScreenshot("Privacy policy link, largest text")
+    }
+
     /// Leaves out the check that text can grow. It enlarges the text and then
     /// reports the rows that this pushes off the screen.
     ///

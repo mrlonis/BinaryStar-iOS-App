@@ -1,0 +1,80 @@
+:root {
+  color-scheme: light dark;
+  --background: #ffffff;
+  --text: #1d1d1f;
+  --quiet: #5c5c63;
+  --link: #5a35b8;
+  --line: #d9d9de;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #111116;
+    --text: #ededf2;
+    --quiet: #a9a9b4;
+    --link: #b9a3ff;
+    --line: #34343d;
+  }
+}
+
+/* On an iPhone, Apple's body style follows the text size chosen in Settings. */
+html {
+  font: 100% / 1.6 system-ui, sans-serif;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+@supports (font: -apple-system-body) and (-webkit-touch-callout: none) {
+  html {
+    font: -apple-system-body;
+    line-height: 1.6;
+  }
+}
+
+body {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 2rem max(20px, env(safe-area-inset-right)) 3rem max(20px, env(safe-area-inset-left));
+  background: var(--background);
+  color: var(--text);
+  overflow-wrap: break-word;
+}
+
+/* The limits keep long words whole at the largest text sizes. */
+h1,
+h2 {
+  line-height: 1.25;
+}
+
+h1 {
+  margin: 0 0 1rem;
+  font-size: min(1.9rem, 15vw);
+}
+
+h2 {
+  margin: 2rem 0 0.5rem;
+  font-size: min(1.25rem, 13vw);
+}
+
+p {
+  margin: 0 0 1rem;
+}
+
+a {
+  color: var(--link);
+}
+
+.date {
+  color: var(--quiet);
+}
+
+footer {
+  margin-top: 2.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+footer a {
+  display: inline-block;
+  padding: 0.6rem 0;
+}
