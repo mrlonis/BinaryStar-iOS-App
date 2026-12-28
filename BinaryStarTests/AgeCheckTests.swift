@@ -3,13 +3,14 @@
 //  BinaryStarTests
 //
 
+import DeclaredAgeRange
 import SwiftUI
 import Testing
 import UIKit
 @testable import BinaryStar
 
 /// Stands in for Apple's service, so that no test can show its sheet.
-final class FakeAgeRange: AgeRangeService {
+final class FakeAgeRange: BinaryStar.AgeRangeService {
     struct Failure: Error {}
 
     var required: Result<Bool, any Error>
@@ -119,6 +120,19 @@ struct AgeCheckTests {
     /// The unit tests run inside the real app, which must not ask either.
     @Test func theAppKnowsThatItIsBeingTested() {
         #expect(SystemAgeRangeProvider.isInUnitTests)
+    }
+
+    /// Only looks at Apple's errors, and never calls its service.
+    @available(iOS 26.2, *)
+    @Test func onlyARefusalCountsAsAnAnswer() {
+        #expect(SystemAgeRange.isAnswer(DeclaredAgeRange.AgeRangeService.Error.notAvailable))
+        #expect(!SystemAgeRange.isAnswer(DeclaredAgeRange.AgeRangeService.Error.invalidRequest))
+        #expect(!SystemAgeRange.isAnswer(CancellationError()))
+        if #available(iOS 27, *) {
+            #expect(SystemAgeRange.isAnswer(DeclaredAgeRange.AgeRangeService.Error.declinedOnboarding))
+            #expect(!SystemAgeRange.isAnswer(DeclaredAgeRange.AgeRangeService.Error.network))
+            #expect(!SystemAgeRange.isAnswer(DeclaredAgeRange.AgeRangeService.Error.invalidAccount))
+        }
     }
 
     // MARK: - On the main screen

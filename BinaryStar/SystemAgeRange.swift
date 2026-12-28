@@ -8,7 +8,7 @@ import SwiftUI
 
 /// Apple's age range service.
 @available(iOS 26.2, *)
-private struct SystemAgeRange: AgeRangeService {
+struct SystemAgeRange: AgeRangeService {
     let action: DeclaredAgeRangeAction
 
     var isRequired: Bool {
@@ -16,7 +16,19 @@ private struct SystemAgeRange: AgeRangeService {
     }
 
     func request() async throws {
-        _ = try await action(ageGates: 18)
+        do {
+            _ = try await action(ageGates: 18)
+        } catch where Self.isAnswer(error) {
+            // They said no, so don't ask again.
+        }
+    }
+
+    /// Whether an error from a request means that the person chose not to share.
+    /// Anything else, such as no network, is worth another try.
+    static func isAnswer(_ error: any Error) -> Bool {
+        guard let error = error as? DeclaredAgeRange.AgeRangeService.Error else { return false }
+        if #available(iOS 27, *), error == .declinedOnboarding { return true }
+        return error == .notAvailable
     }
 }
 
