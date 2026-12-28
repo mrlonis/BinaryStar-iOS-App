@@ -624,18 +624,38 @@ struct BinaryStarUITests {
         keepScreenshot("Shortcuts button, largest text")
     }
 
-    /// Doesn't tap it, because that would open Safari and need the web.
-    @Test func thePrivacyPolicyLinkIsEasyToReach() async throws {
+    /// Doesn't tap Privacy Policy, because that would open Safari and need the web.
+    @Test func theLinksAreEasyToReach() async throws {
         for arguments in [[], Self.largestTextSize] {
             try await launch(arguments)
             try await openSettings()
-            let link = app.links["Privacy Policy"]
-            try await reveal(link)
-            #expect(link.isHittable && link.label == "Privacy Policy")
-            #expect(link.frame.height >= 43.9 && link.frame.width > 0.7 * app.frame.width, "\(link.frame)")
-            #expect(link.frame.minX >= 0 && link.frame.maxX <= app.frame.maxX)
+            for name in ["Email Support", "Privacy Policy"] {
+                let link = app.links[name]
+                try await reveal(link)
+                #expect(link.isHittable && link.label == name)
+                #expect(link.frame.height >= 43.9 && link.frame.width > 0.7 * app.frame.width, "\(link.frame)")
+                #expect(link.frame.minX >= 0 && link.frame.maxX <= app.frame.maxX)
+            }
         }
-        keepScreenshot("Privacy policy link, largest text")
+        keepScreenshot("Links, largest text")
+    }
+
+    /// The simulator has no email app, so this always shows the alert.
+    @Test func emailSupportSaysWhenThereIsNoEmailApp() async throws {
+        try await launch()
+        try await openSettings()
+        let link = app.links["Email Support"]
+        let alert = app.alerts["Can’t open an email app"]
+        try await reveal(link)
+        for button in ["OK", "Copy Address"] {
+            link.tap()
+            try #require(await eventually { alert.exists })
+            #expect(alert.staticTexts["You can write to mrlonis.apps@gmail.com from any email app."].exists)
+            #expect(alert.buttons.count == 2)
+            alert.buttons[button].tap()
+            #expect(try await eventually { !alert.exists })
+        }
+        #expect(app.navigationBars["Settings"].exists, "The sheet stays open")
     }
 
     /// Leaves out the check that text can grow. It enlarges the text and then

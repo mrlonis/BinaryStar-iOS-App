@@ -15,6 +15,13 @@ nonisolated enum SessionEnding: UInt8, Sendable, AtomicRepresentable {
     /// Speeds up the beat, then fades out.
     case wake
 
+    var name: String {
+        switch self {
+        case .sleep: "Sleep"
+        case .wake: "Wake"
+        }
+    }
+
     // Computed rather than stored, for the reason given in BinauralGenerator.
 
     static var sleepFadeDuration: Double { 120 }

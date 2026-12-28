@@ -81,8 +81,8 @@ struct TimerSheet: View {
 
     private var endingPicker: some View {
         Picker("When the timer ends", selection: $player.settings.ending) {
-            Text("Sleep").tag(SessionEnding.sleep)
-            Text("Wake").tag(SessionEnding.wake)
+            Text(SessionEnding.sleep.name).tag(SessionEnding.sleep)
+            Text(SessionEnding.wake.name).tag(SessionEnding.wake)
         }
         .accessibilityIdentifier("Timer ending")
     }
