@@ -33,6 +33,7 @@ Open only the rows a change needs. Search with `grep` for an existing helper bef
 | Timer row | `Views/TimerControl` | `TimerSheetTests` |
 | Timer sheet, lengths | `Views/TimerSheet`, `Views/ChoiceGrid`, `Model/Settings` | `TimerSheetTests`, `TimerLengthTests` |
 | Public support page and privacy policy, on GitHub Pages | None. They're in the `docs` folder | |
+| Email Support: its text, link, row and alert | `Model/SupportEmail`, `Views/EmailSupportButton`, `Views/SettingsSheet` | `SupportEmailTests` |
 | Settings page, gear | `Views/SettingsSheet`, `ContentView` | `TimerSheetTests` |
 | Shared by views: stacking rows, 44-point taps, percentages | `Views/RowLayout`, `Views/TapTarget`, `Model/Percentage` | |
 | Noise and ear controls | `Views/NoiseSlider`, `Views/FrequencySelector` | `NoiseSliderTests` |
@@ -100,6 +101,7 @@ Follow this unless the prompt asks for something else.
 - No text claims that the app improves health or causes a mental state. The brainwave labels in `Model/Beat`, such as "Theta · Deep meditation", are the one exception: they name the ranges and aren't promises, so keep them as they are.
 - The app only writes Mindful Minutes to Apple Health, and never reads or asks to read Health data. Info.plist still needs NSHealthShareUsageDescription, because Apple refuses uploads without it. Tests use `FakeHealth`, never the real store or its permission sheet.
 - The app requests an age range only where a law requires it, and never uses, stores, or logs the answer. Tests use `FakeAgeRange`, never Apple's service or its sheet.
+- The support email never includes names, identifiers, favorites, or anything about Apple Health, and the app never sends it by itself.
 - If the app starts to store, send, or read anything new, update `docs/privacy.html` in the same pull request, and tell me to check the privacy answers in App Store Connect.
 - A phrase for Siri can hold only one parameter, and must include the app's name as `\(.applicationName)`.
 - The app is always dark, and supports VoiceOver, Dynamic Type, and Reduce Motion.
