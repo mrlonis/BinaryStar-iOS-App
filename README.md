@@ -89,3 +89,15 @@ A few rules shape the audio code:
 - **The audio thread never waits.** It has to deliver sound on time, so the code there doesn't lock, allocate memory, or log.
 
 I build it with [Claude Code](https://claude.com/claude-code). [CLAUDE.md](CLAUDE.md) holds the working rules and a map from each feature to its files and tests.
+
+## Contributing
+
+Bug reports, ideas, and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to help, and what you agree to when you send code.
+
+## Using the code
+
+The code is public so that other people can learn from it. You're welcome to read it, take ideas from it, and build, change, and run it on your own devices. You can also fork it on GitHub to work on a contribution.
+
+Apart from that, please don't publish the code or an app made from it, on the App Store or anywhere else, even if you've changed it. The name, icon, and artwork aren't for reuse either. If you'd like to use some of the code in a project of your own, [ask me first](mailto:mrlonis.apps@gmail.com).
+
+Copyright © 2026 Matthew Lonis.
