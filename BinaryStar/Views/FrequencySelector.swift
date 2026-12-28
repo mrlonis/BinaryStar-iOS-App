@@ -96,6 +96,8 @@ struct FrequencySelector: View {
         }
         .buttonRepeatBehavior(.enabled)
         .accessibilityLabel(label)
+        // VoiceOver reads out a value that changes, so each tap is heard.
+        .accessibilityValue(Frequency.spokenText(frequency))
         .accessibilityIdentifier("\(fullTitle) \(symbol)")
     }
 }

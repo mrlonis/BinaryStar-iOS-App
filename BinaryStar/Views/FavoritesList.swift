@@ -83,7 +83,7 @@ struct FavoritesList: View {
 
     @ViewBuilder private var saveRow: some View {
         if let match {
-            saveLabel("Current settings are saved", symbol: "star.fill") {
+            saveLabel("This sound is saved", symbol: "star.fill") {
                 Text(verbatim: "as \(match.name)")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -91,17 +91,15 @@ struct FavoritesList: View {
             .accessibilityElement(children: .combine)
         } else {
             Button(action: nameNew) {
-                saveLabel("Save current settings", symbol: "plus") { SoundText(sound: sound) }
+                saveLabel("Save this sound", symbol: "plus") { SoundText(sound: sound) }
             }
-            .accessibilityLabel("Save current settings, \(sound.spokenText)")
+            .accessibilityLabel("Save this sound, \(sound.spokenText)")
         }
     }
 
     private func saveLabel(_ title: String, symbol: String, @ViewBuilder detail: () -> some View) -> some View {
         // A `Label` would wrap its text around the symbol at the largest sizes.
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading))
-            : AnyLayout(HStackLayout(spacing: 12))
+        let layout = AnyLayout.row(isStacked: dynamicTypeSize.isAccessibilitySize, spacing: 12)
         return layout {
             Image(systemName: symbol)
                 .font(.title3)
@@ -175,10 +173,7 @@ private struct FavoriteRow: View {
 
     var body: some View {
         if favorite.sound.extraPairs.isEmpty {
-            // Side by side at ordinary text sizes, and stacked at large ones.
-            let layout = dynamicTypeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading))
-                : AnyLayout(HStackLayout(spacing: 12))
+            let layout = AnyLayout.row(isStacked: dynamicTypeSize.isAccessibilitySize, spacing: 12)
             layout {
                 VStack(alignment: .leading) {
                     name

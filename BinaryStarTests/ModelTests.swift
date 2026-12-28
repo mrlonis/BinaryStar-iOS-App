@@ -139,6 +139,17 @@ struct SettingsTests {
         #expect(settings.timerMinutes == 0)
     }
 
+    @Test(arguments: ["leftFrequency", "rightFrequency", "toneVolume", "noiseLevel"])
+    func unreadableNumbersBecomeTheDefault(key: String) {
+        for stored in ["loud", "nan", "", Data(), Double.nan, Double.infinity] as [Any] {
+            defaults.set(stored, forKey: key)
+            #expect(Settings(from: defaults) == Settings(), "\(stored)")
+        }
+        // Launch arguments are text.
+        defaults.set("0.5", forKey: key)
+        #expect(Settings(from: defaults) != Settings())
+    }
+
     @Test func storedValuesOutOfRangeAreCorrectedToo() {
         for (key, value) in [("leftFrequency", 5.0), ("rightFrequency", 9_999), ("noiseLevel", 3), ("timerMinutes", 4)] {
             defaults.set(value, forKey: key)

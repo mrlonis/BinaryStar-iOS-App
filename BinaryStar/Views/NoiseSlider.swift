@@ -15,9 +15,7 @@ struct NoiseSlider: View {
     /// The accent color doesn't stand out enough from black for smaller text.
     @ScaledMetric(relativeTo: .body) private var menuTextSize = 18
 
-    private var percentage: String {
-        level.formatted(.percent.precision(.fractionLength(0)))
-    }
+    private var percentage: String { level.percentText }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,6 +26,8 @@ struct NoiseSlider: View {
 
             Slider(value: $level, in: 0...1, step: 0.01)
                 .accessibilityLabel(type.name)
+                // So that for Voice Control, the name means only the menu.
+                .accessibilityInputLabels(["Noise volume"])
                 .accessibilityValue(percentage)
                 .accessibilityIdentifier("Noise slider")
         }
@@ -85,13 +85,14 @@ struct NoiseSlider: View {
                         // Puts the larger text on the same line as the percentage.
                         .offset(y: isAccessibilitySize ? 0 : 1)
                         .padding(.bottom, reachBelow)
-                        .frame(minWidth: 44, minHeight: 28, alignment: .bottomLeading)
+                        .frame(minWidth: TapTarget.minimumSize, minHeight: 28, alignment: .bottomLeading)
                         .contentShape(.rect)
                 }
                 // Otherwise the system may reverse the list when it opens upward.
                 .menuOrder(.fixed)
                 .alignmentGuide(.bottom) { $0[.bottom] - reachBelow }
                 .accessibilityLabel("Noise type")
+                .accessibilityInputLabels([type.name, "Noise type"])
                 .accessibilityValue(type.name)
                 .accessibilityIdentifier("Noise type")
             }

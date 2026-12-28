@@ -26,8 +26,9 @@ final class Player {
 
     /// What the person asked for. The sound follows it with a short fade.
     private(set) var isPlaying = false
-    private(set) var errorMessage: String?
     private(set) var hints: [OutputHint] = []
+    /// Whether to say that audio couldn't start.
+    var isShowingAudioAlert = false
     /// Whether to explain that Apple Health doesn't allow saving.
     var isShowingHealthAlert = false
 
@@ -137,7 +138,6 @@ final class Player {
 
     private func start(automatic: Bool) {
         resumesAfterInterruption = false
-        errorMessage = nil
         if !isPlaying {
             // Playing again before a fade-out is over carries on with what's still
             // being heard. Otherwise an ease-in begins at 12 Hz, and the screen
@@ -156,14 +156,13 @@ final class Player {
         updateNowPlaying()
         Task {
             do {
-                if try await engine.start(automatic: automatic) == .headphonesGone,
-                   controls.command == command {
-                    stopImmediately()
-                }
+                let result = try await engine.start(automatic: automatic)
+                isShowingAudioAlert = false
+                if result == .headphonesGone, controls.command == command { stopImmediately() }
             } catch {
                 guard controls.command == command else { return }
                 stopImmediately()
-                errorMessage = "Audio couldn’t start. Another app may be using it, such as a phone call."
+                isShowingAudioAlert = true
             }
             refreshHints()
         }

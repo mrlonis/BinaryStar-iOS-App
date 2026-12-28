@@ -69,8 +69,3 @@ nonisolated struct PairMix {
         }
     }
 }
-
-/// Goes from 0 to 1, starting and finishing gently.
-nonisolated func sCurve(_ position: Double) -> Double {
-    position * position * (3 - 2 * position)
-}

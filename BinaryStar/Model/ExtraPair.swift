@@ -42,10 +42,6 @@ nonisolated struct ExtraPair: Equatable, Sendable {
 }
 
 nonisolated extension TonePair {
-    var allowed: TonePair {
-        TonePair(left: Frequency.allowed(left), right: Frequency.allowed(right))
-    }
-
     /// Whether either ear would get two tones so close together that they throb or
     /// sound rough inside that ear, without any help from the other one.
     ///

@@ -47,9 +47,8 @@ nonisolated struct Sound: Sendable {
     /// Such as "Tones 60% · Ocean surf 20%". The tones are left out at full
     /// volume, which leaves "Ocean surf 20%", or "Noise 0%".
     var levelText: String {
-        func percent(_ value: Double) -> String { value.formatted(.percent.precision(.fractionLength(0))) }
-        let noise = "\(noiseLevel > 0 ? noiseType.shortName : "Noise") \(percent(noiseLevel))"
-        return isFullVolume ? noise : "Tones \(percent(toneVolume)) · \(noise)"
+        let noise = "\(noiseLevel > 0 ? noiseType.shortName : "Noise") \(noiseLevel.percentText)"
+        return isFullVolume ? noise : "Tones \(toneVolume.percentText) · \(noise)"
     }
     /// Such as "Left 200 · Right 206 · Tones 60% · Pink 20%". With extra pairs,
     /// each pair gets its own line, and the levels share the last one.
@@ -100,15 +99,6 @@ nonisolated extension Sound: Codable {
             extraPairs: try values.decode([TonePair].self, forKey: .extraPairs)
         )
     }
-}
-
-nonisolated extension TonePair {
-    var leftText: String { "Left \(Frequency.text(left))" }
-    var rightText: String { "Right \(Frequency.text(right))" }
-    /// Such as "Left 200 · Right 206".
-    var text: String { "\(leftText) · \(rightText)" }
-    /// For VoiceOver.
-    var spokenText: String { "left \(Frequency.spokenText(left)), right \(Frequency.spokenText(right))" }
 }
 
 nonisolated extension Settings {

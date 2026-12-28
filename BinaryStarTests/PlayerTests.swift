@@ -44,7 +44,7 @@ struct PlayerTests {
         player.controls.restartTimer(length: length)
         change()
         try #require(await eventually { player.controls.hasProgress })
-        #expect(player.isPlaying && player.errorMessage == nil)
+        #expect(player.isPlaying && !player.isShowingAudioAlert)
     }
 
     @Test func interruptionPausesThenResumesWhenAdvised() async throws {
@@ -171,7 +171,7 @@ struct PlayerTests {
         #expect(player.isPlaying)
         #expect(player.controls.timeRemaining <= before)
         #expect(try await eventually { player.controls.timeRemaining < before }, "The sound carries on")
-        #expect(player.isPlaying && player.errorMessage == nil)
+        #expect(player.isPlaying && !player.isShowingAudioAlert)
         #expect(player.beat.frequency == 4)
 
         // Paused partway through, the time left stays as it was.
@@ -203,7 +203,7 @@ struct PlayerTests {
         #expect(player.settings.noiseType == .brown)
         #expect(player.isPlaying && player.controls.timeRemaining <= before)
         #expect(try await eventually { player.controls.timeRemaining < before }, "The sound carries on")
-        #expect(player.isPlaying && player.errorMessage == nil)
+        #expect(player.isPlaying && !player.isShowingAudioAlert)
 
         use(other)
         #expect(player.settings.noiseType == .brown, "A favorite at 0% leaves the type alone")
@@ -451,7 +451,7 @@ struct PlayerTests {
             #expect(player.controls.timeRemaining < before - 0.5, "The timer carried on")
             #expect(player.controls.timer.number == timerNumber && player.controls.command == command)
         }
-        #expect(player.isPlaying && player.errorMessage == nil)
+        #expect(player.isPlaying && !player.isShowingAudioAlert)
         player.pause()
         try await Task.sleep(for: .seconds(1))
         let paused = player.controls.timeRemaining
@@ -501,7 +501,7 @@ struct PlayerTests {
         try #require(await eventually { player.controls.hasProgress })
         #expect(player.controls.timeRemaining > 595)
         #expect(try await eventually(within: 3) { player.secondsRemaining == 599 }, "The countdown includes the start bell")
-        #expect(player.isPlaying && player.errorMessage == nil)
+        #expect(player.isPlaying && !player.isShowingAudioAlert)
         player.pause()
     }
 
@@ -569,6 +569,22 @@ struct PlayerTests {
         player.handle(.mediaServicesReset)
         #expect(try await eventually(within: 3) { !player.isPlaying })
         try await expectAFullNewSession()
+    }
+
+    /// The system asks for the picture on a thread of its own.
+    @Test func theLockScreenShowsTheGalaxy() async throws {
+        try await expectAudio { player.play() }
+        let info = try #require(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+        let artwork = try #require(info[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork)
+        #expect(artwork.bounds.size == CGSize(width: 600, height: 600))
+        nonisolated(unsafe) let picture = artwork
+        let size = await Task.detached { picture.image(at: CGSize(width: 300, height: 300))?.size }.value
+        #expect(size != nil)
+
+        player.settings.leftFrequency = 201
+        player.pause()
+        let later = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+        #expect(later === artwork, "It's loaded only once")
     }
 
     // MARK: - Apple Health

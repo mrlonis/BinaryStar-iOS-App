@@ -144,10 +144,7 @@ private struct PairTitle: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        // Side by side at ordinary text sizes, and stacked at large ones.
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading))
-            : AnyLayout(HStackLayout(spacing: 12))
+        let layout = AnyLayout.row(isStacked: dynamicTypeSize.isAccessibilitySize, spacing: 12)
         layout {
             Text(name)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -190,7 +187,7 @@ private struct MoveButton: View {
         // The accent color is too dim here. See `sheetToolbarTint`.
         .tint(.white)
         // A small button is hard to hit, so the space around it responds too.
-        .frame(minHeight: FavoritesButton.minimumSize)
+        .frame(minHeight: TapTarget.minimumSize)
         .contentShape(.rect)
         .onTapGesture(perform: action)
         // Takes all the height it needs when the text wraps.

@@ -12,7 +12,7 @@ struct ContentView: View {
     let favorites: Favorites
 
     static let margin = 24.0
-    /// How far the buttons beside the beat are from the edges of the screen.
+    /// How far the buttons beside the beat, and the one beside Play, are from the edges of the screen.
     private static let buttonMargin = 8.0
     private static let verticalPadding = 8.0
 
@@ -20,8 +20,15 @@ struct ContentView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Whether the rows need more height than the full-size Play button leaves them.
     @State private var isTight = false
-    @State private var isShowingFavorites = false
-    @State private var isShowingLayers = false
+    /// Not private, so that tests can begin with a sheet open.
+    @State var openSheet: Sheet?
+    /// True until a sheet has finished closing. An alert shown before that gets lost.
+    @State private var isBehindSheet = false
+
+    enum Sheet: Identifiable, CaseIterable {
+        case favorites, layers, timer, settings
+        var id: Self { self }
+    }
 
     /// Anyone who chose larger text should get it, so those sizes scroll instead.
     private var canCompact: Bool { dynamicTypeSize <= .large }
@@ -46,8 +53,14 @@ struct ContentView: View {
                     size: isCompact ? PlayButton.compactSize : PlayButton.regularSize,
                     action: player.togglePlayback
                 )
-                .padding(.vertical, Self.verticalPadding)
                 .frame(maxWidth: .infinity)
+                // Beside the Play button, below the star. As an overlay, it can't
+                // move the button or make the bar taller.
+                .overlay(alignment: .trailing) {
+                    SettingsButton { openSheet = .settings }
+                        .padding(.trailing, Self.buttonMargin)
+                }
+                .padding(.vertical, Self.verticalPadding)
                 .background(.black)
             }
         }
@@ -55,11 +68,22 @@ struct ContentView: View {
         .ignoresSafeArea(.keyboard)
         .background(.black)
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $isShowingFavorites) {
-            FavoritesList(player: player, favorites: favorites)
+        .audioAlert(for: player, isInFront: !isBehindSheet)
+        .onChange(of: openSheet, initial: true) {
+            if openSheet != nil { isBehindSheet = true }
         }
-        .sheet(isPresented: $isShowingLayers) {
-            LayersSheet(player: player)
+        .sheet(item: $openSheet) {
+            isBehindSheet = openSheet != nil
+        } content: { sheet in
+            Group {
+                switch sheet {
+                case .favorites: FavoritesList(player: player, favorites: favorites)
+                case .layers: LayersSheet(player: player)
+                case .timer: TimerSheet(player: player)
+                case .settings: SettingsSheet(player: player)
+                }
+            }
+            .audioAlert(for: player, isInFront: openSheet != nil)
         }
         // Catches anything that changed while the app was suspended.
         .onChange(of: scenePhase) {
@@ -97,19 +121,8 @@ struct ContentView: View {
                     level: $player.settings.noiseLevel,
                     isCompact: isCompact
                 )
-                TimerControl(
-                    player: player,
-                    minutes: $player.settings.timerMinutes,
-                    ending: $player.settings.ending,
-                    easesIn: $player.settings.easesIn,
-                    startsWithBell: $player.settings.startsWithBell,
-                    endsWithBell: $player.settings.endsWithBell,
-                    bellSound: $player.settings.bellSound
-                )
+                TimerControl(player: player) { openSheet = .timer }
 
-                if let message = player.errorMessage {
-                    note(message, symbol: "exclamationmark.triangle")
-                }
                 ForEach(player.hints, id: \.self) { hint in
                     note(hint.message, symbol: hint == .monoAudio ? "ear" : "headphones")
                 }
@@ -134,7 +147,7 @@ struct ContentView: View {
         } else {
             BeatReadout(
                 beats: player.beats,
-                numberInset: Self.buttonMargin + FavoritesButton.minimumSize - Self.margin
+                numberInset: Self.buttonMargin + TapTarget.minimumSize - Self.margin
             )
             .overlay(alignment: Alignment(horizontal: .leading, vertical: .beatNumber)) { layers }
             .overlay(alignment: Alignment(horizontal: .trailing, vertical: .beatNumber)) { star }
@@ -147,7 +160,7 @@ struct ContentView: View {
             count: player.settings.extraTones.count,
             hasCloseTones: player.settings.hasAnyCloseTones
         ) {
-            isShowingLayers = true
+            openSheet = .layers
         }
         .padding(.leading, Self.buttonMargin - Self.margin)
     }
@@ -156,7 +169,7 @@ struct ContentView: View {
         // The settings, not the live tones, which drift during an ease-in and a
         // Wake ending.
         FavoritesButton(savedName: favorites.match(for: player.settings.sound)?.name) {
-            isShowingFavorites = true
+            openSheet = .favorites
         }
         .padding(.trailing, Self.buttonMargin - Self.margin)
     }

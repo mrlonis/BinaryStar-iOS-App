@@ -4,9 +4,7 @@
 //
 
 import Foundation
-import SwiftUI
 import Testing
-import UIKit
 @testable import BinaryStar
 
 private let english = Locale(identifier: "en_US")
@@ -44,7 +42,7 @@ struct TimerLengthTests {
         }
     }
 
-    @Test func theMenuListsTheLastCustomLengthInOrder() {
+    @Test func theChoicesIncludeTheLastCustomLengthInOrder() {
         var settings = Settings()
         #expect(settings.timerChoices == [0, 10, 20, 30, 45, 60])
         settings.timerMinutes = 25
@@ -119,52 +117,5 @@ struct TimerLengthTests {
         }
         // The closest there is: over with 3:45 left.
         #expect(EaseIn.duration(sessionLength: 300) == 75)
-    }
-
-    private func explanation(_ minutes: Int, _ ending: SessionEnding, _ extraPairs: [TonePair] = []) -> String {
-        var settings = Settings()
-        settings.sound = Sound(left: 200, right: 206, noiseLevel: 0.2, noiseType: .pink, extraPairs: extraPairs)
-        settings.timerMinutes = minutes
-        settings.ending = ending
-        settings.easesIn = true
-        return settings.sessionExplanation(minutes: "min", locale: english)
-    }
-
-    @Test(arguments: [(5, "1.25"), (6, "1.5"), (25, "6.25"), (35, "8.75"), (39, "9.75"), (41, "10"), (480, "10")])
-    func theTextHasTheExactLength(minutes: Int, length: String) {
-        #expect(explanation(minutes, .sleep) == "Eases in from 12 Hz over \(length) min. Fades to silence over the last 2 min.")
-        #expect(explanation(minutes, .wake)
-            == "Eases in from 12 Hz over \(length) min. Widens to 16 Hz over the last 3 min, then fades out.")
-    }
-
-    // MARK: - Layout
-
-    private func size(_ view: some View, width: Double = 327, at size: DynamicTypeSize = .large) -> CGSize {
-        UIHostingController(rootView: view.dynamicTypeSize(size)).sizeThatFits(in: CGSize(width: width, height: 10_000))
-    }
-
-    /// The same widths as in `BeatReadoutTests`.
-    @Test(arguments: [327.0, 342, 354])
-    func theTextNeverTakesMoreThanTwoLines(width: Double) {
-        func height(_ text: String) -> CGFloat { size(Text(text).font(.footnote), width: width).height }
-        let texts = Set(Settings.timerRange.flatMap { minutes in
-            [SessionEnding.sleep, .wake].flatMap { ending in
-                [explanation(minutes, ending), explanation(minutes, ending, [TonePair(left: 300, right: 310)])]
-            }
-        })
-        #expect(texts.count > 60)
-        for text in texts { #expect(height(text) < 2.2 * height("A"), "\(text)") }
-    }
-
-    @Test(arguments: DynamicTypeSize.allCases)
-    func theClosedMenuIsAsTallWithACustomLength(textSize: DynamicTypeSize) {
-        func menu(_ minutes: Int, choices: [Int]) -> CGSize {
-            size(TimerMenu(minutes: .constant(minutes), easesIn: .constant(false), choices: choices), at: textSize)
-        }
-        let usual = menu(20, choices: Settings.timerOptions)
-        #expect(menu(20, choices: [0, 10, 20, 30, 45, 60, 480]) == usual, "One in the list changes nothing")
-        for minutes in [5, 25, 480] {
-            #expect(menu(minutes, choices: [0, minutes, 1_000]).height == usual.height)
-        }
     }
 }
