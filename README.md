@@ -53,6 +53,8 @@ The app shows the usual brainwave name for each beat, such as "Theta · Deep med
 
 There are no accounts, ads, or analytics, and the app has no networking code. Settings and favorites are stored on your iPhone. Saving to Apple Health is off until you turn it on, and the app only writes Mindful Minutes. It never reads your Health data.
 
+The [privacy policy](https://mrlonis.github.io/BinaryStar-iOS-App/privacy.html) has the details.
+
 ## Accessibility
 
 Binary Star supports VoiceOver and Dynamic Type, and the waves stay still when Reduce Motion is on. Nothing on screen flashes or pulses at the beat rate, because that could trigger seizures.

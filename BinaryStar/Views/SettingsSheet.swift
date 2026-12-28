@@ -24,6 +24,7 @@ struct SettingsSheet: View {
                     Text("Say “Start Binary Star” to Siri, or name a favorite or a length. To use both at once, make your own shortcut.")
                 }
                 Section {
+                    PrivacyPolicyLink()
                     LabeledContent("Version", value: Self.version)
                         .accessibilityElement(children: .combine)
                 }
@@ -42,6 +43,28 @@ struct SettingsSheet: View {
 
     private static var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    }
+}
+
+/// Opens the policy in the browser. The page is `docs/privacy.html` in this repo.
+private struct PrivacyPolicyLink: View {
+    private static let address = URL(string: "https://mrlonis.github.io/BinaryStar-iOS-App/privacy.html")!
+
+    var body: some View {
+        Link(destination: Self.address) {
+            HStack {
+                Text("Privacy Policy")
+                Spacer()
+                Image(systemName: "arrow.up.right")
+                    .imageScale(.small)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(.rect)
+        }
+        // On its own, it's too dim against a sheet's rows.
+        .tint(.accentText.mix(with: .white, by: 0.25))
+        // It's also a button by default, and VoiceOver would say both.
+        .accessibilityRemoveTraits(.isButton)
     }
 }
 
