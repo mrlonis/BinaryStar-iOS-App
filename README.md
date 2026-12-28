@@ -24,11 +24,10 @@ I use it for meditation. It isn't on the App Store yet.
 - **Layers:** play up to three pairs of tones at once. If two tones in the same ear are close enough to clash, the app says so and can move one to a clear spot.
 - **Background sound:** white, pink, or brown noise, ocean swells, or ocean surf, with its own volume.
 - **Timer:** from 5 minutes to 8 hours, or play until you pause.
-  - **Ease in** starts at a 12 Hz beat and slides to the one you chose.
+  - **Ease in** starts at 12 Hz and slides down to the beat you chose, if yours is slower.
   - **Sleep** fades to silence over the last 2 minutes.
-  - **Wake** speeds the beat up to 16 Hz over the last 3 minutes, then fades out.
+  - **Wake** speeds a slower beat up to 16 Hz over the last 3 minutes, then fades out.
   - **Bells** can mark the start and the end: a singing bowl, a temple bell, or a chime.
-  - A beat that's already faster than 12 or 16 Hz is left alone.
 - **Favorites:** save a sound under a name and return to it with a tap.
 - **Siri and Shortcuts:** start or stop without opening the app.
 - **Apple Health:** save your listening as Mindful Minutes, if you turn it on.
