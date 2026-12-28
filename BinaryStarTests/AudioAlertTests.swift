@@ -35,8 +35,9 @@ struct AudioAlertTests {
     }
 
     private func show(_ sheet: ContentView.Sheet?) async throws {
-        let favorites = Favorites(defaults: try #require(UserDefaults(suiteName: "AudioAlertTests-\(UUID().uuidString)")))
-        window.rootViewController = UIHostingController(rootView: ContentView(player: player, favorites: favorites, openSheet: sheet))
+        let defaults = try #require(UserDefaults(suiteName: "AudioAlertTests-\(UUID().uuidString)"))
+        let favorites = Favorites(defaults: defaults)
+        window.rootViewController = UIHostingController(rootView: ContentView(player: player, favorites: favorites, ageCheck: AgeCheck(defaults: defaults), openSheet: sheet))
         window.isHidden = false
         try #require(await eventually { (window.rootViewController?.presentedViewController != nil) == (sheet != nil) })
         try await Task.sleep(for: .milliseconds(700))

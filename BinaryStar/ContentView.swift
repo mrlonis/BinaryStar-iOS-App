@@ -10,6 +10,7 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var player: Player
     let favorites: Favorites
+    let ageCheck: AgeCheck
 
     static let margin = 24.0
     /// How far the buttons beside the beat, and the one beside Play, are from the edges of the screen.
@@ -30,15 +31,22 @@ struct ContentView: View {
         var id: Self { self }
     }
 
+    /// Whether iOS can show a sheet of its own without hiding or losing one of the app's.
+    private var isInFront: Bool {
+        scenePhase == .active && openSheet == nil && !isBehindSheet && !player.isShowingAudioAlert
+    }
+
     /// Anyone who chose larger text should get it, so those sizes scroll instead.
     private var canCompact: Bool { dynamicTypeSize <= .large }
     private var isCompact: Bool { isTight && canCompact }
 
     var body: some View {
         GeometryReader { screen in
+            let controls = WindowControls(over: screen)
             // Always measured with the full-size Play button. Otherwise shrinking
             // the button would make room for it to grow back.
-            let height = screen.size.height - PlayButton.regularSize - 4 * Self.verticalPadding
+            let height = screen.size.height - controls.top - controls.bottom
+                - PlayButton.regularSize - 4 * Self.verticalPadding
             ScrollView {
                 rows(filling: height)
                     .onGeometryChange(for: Bool.self) { $0.size.height > height + 0.5 } action: { isTight = $0 }
@@ -46,6 +54,7 @@ struct ContentView: View {
                     .padding(.vertical, Self.verticalPadding)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .safeAreaPadding(.top, controls.top)
             // Stays in reach at every text size while the rest scrolls.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 PlayButton(
@@ -58,9 +67,10 @@ struct ContentView: View {
                 // move the button or make the bar taller.
                 .overlay(alignment: .trailing) {
                     SettingsButton { openSheet = .settings }
-                        .padding(.trailing, Self.buttonMargin)
+                        .padding(.trailing, controls.trailing + Self.buttonMargin)
                 }
                 .padding(.vertical, Self.verticalPadding)
+                .padding(.bottom, controls.bottom)
                 .background(.black)
             }
         }
@@ -68,7 +78,7 @@ struct ContentView: View {
         .ignoresSafeArea(.keyboard)
         .background(.black)
         .preferredColorScheme(.dark)
-        .audioAlert(for: player, isInFront: !isBehindSheet)
+        .audioAlert(for: player, isInFront: !isBehindSheet && !ageCheck.isAsking)
         .onChange(of: openSheet, initial: true) {
             if openSheet != nil { isBehindSheet = true }
         }
@@ -83,8 +93,9 @@ struct ContentView: View {
                 case .settings: SettingsSheet(player: player)
                 }
             }
-            .audioAlert(for: player, isInFront: openSheet != nil)
+            .audioAlert(for: player, isInFront: openSheet != nil && !ageCheck.isAsking)
         }
+        .ageCheck(ageCheck, canAsk: isInFront)
         // Catches anything that changed while the app was suspended.
         .onChange(of: scenePhase) {
             guard scenePhase == .active else { return }
@@ -183,5 +194,5 @@ struct ContentView: View {
 }
 
 #Preview {
-    ContentView(player: Player(), favorites: Favorites())
+    ContentView(player: Player(), favorites: Favorites(), ageCheck: AgeCheck())
 }

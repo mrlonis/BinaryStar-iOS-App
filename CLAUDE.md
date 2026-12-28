@@ -23,10 +23,12 @@ Open only the rows a change needs. Search with `grep` for an existing helper bef
 | Siri and Shortcuts: actions, phrases, what can be named | `Intents/*`, `Player`, `BinaryStarApp` | `IntentTests`, `PlayerTests` |
 | Alert when audio can't start | `Player`, `Views/AudioAlert`, `ContentView` | `AudioAlertTests` |
 | Mindful Minutes, Health switch | `HealthStore`, `BackgroundTask`, `Player`, `Views/SaveToHealthSwitch` | `MindfulMinutesTests`, `PlayerTests`, `TimerSheetTests` |
+| Age check: when it asks, Apple's sheet | `AgeCheck`, `SystemAgeRange`, `ContentView` | `AgeCheckTests` |
 | Saved settings, limits | `Model/Settings`, `Model/Frequency` | `ModelTests` |
 | Favorites | `Favorites`, `Model/Favorite`, `Views/Favorites*` | `FavoriteTests`, `LayeredFavoriteTests` |
 | Beat text | `Model/Beat`, `Model/Beats`, `Views/BeatReadout` | `BeatsTests`, `ModelTests` |
 | Main screen layout, which sheet is open | `ContentView`, `Views/GrowingStack` | `GrowingStackTests` |
+| Space for the buttons iPadOS draws over the window | `Views/WindowControls`, `ContentView` | `WindowControlsTests` |
 | Waves | `Model/WaveTraces`, `Views/WaveDisplay` | `WaveTracesTests`, `WaveDisplayTests` |
 | Timer row | `Views/TimerControl` | `TimerSheetTests` |
 | Timer sheet, lengths | `Views/TimerSheet`, `Views/ChoiceGrid`, `Model/Settings` | `TimerSheetTests`, `TimerLengthTests` |
@@ -97,6 +99,7 @@ Follow this unless the prompt asks for something else.
 - Nothing on screen flashes or pulses at the beat rate, because it could trigger seizures.
 - No text claims that the app improves health or causes a mental state. The brainwave labels in `Model/Beat`, such as "Theta · Deep meditation", are the one exception: they name the ranges and aren't promises, so keep them as they are.
 - The app only writes Mindful Minutes to Apple Health, and never reads or asks to read Health data. Tests use `FakeHealth`, never the real store or its permission sheet.
+- The app requests an age range only where a law requires it, and never uses, stores, or logs the answer. Tests use `FakeAgeRange`, never Apple's service or its sheet.
 - If the app starts to store, send, or read anything new, update `docs/privacy.html` in the same pull request, and tell me to check the privacy answers in App Store Connect.
 - A phrase for Siri can hold only one parameter, and must include the app's name as `\(.applicationName)`.
 - The app is always dark, and supports VoiceOver, Dynamic Type, and Reduce Motion.
