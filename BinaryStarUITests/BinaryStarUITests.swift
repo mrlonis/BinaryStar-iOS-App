@@ -129,6 +129,8 @@ struct BinaryStarUITests {
             "-timerMinutes", "\(timerMinutes)", "-customTimerMinutes", "0", "-timerEnding", wake ? "1" : "0", "-easesIn", easesIn ? "YES" : "NO",
             "-startsWithBell", startsWithBell ? "YES" : "NO", "-endsWithBell", endsWithBell ? "YES" : "NO", "-bellSound", "\(bellSound)",
             "-savesToHealth", "NO",
+            // Already asked, so that iOS's sheet can't appear.
+            "-hasRequestedAgeRange", "YES",
             "-favorites", try SavedFavorite.launchArgument(for: favorites),
         ] + pairArguments + extraArguments
         app.launch()

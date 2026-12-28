@@ -10,6 +10,7 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var player: Player
     let favorites: Favorites
+    let ageCheck: AgeCheck
 
     static let margin = 24.0
     /// How far the buttons beside the beat, and the one beside Play, are from the edges of the screen.
@@ -28,6 +29,11 @@ struct ContentView: View {
     enum Sheet: Identifiable, CaseIterable {
         case favorites, layers, timer, settings
         var id: Self { self }
+    }
+
+    /// Whether iOS can show a sheet of its own without hiding or losing one of the app's.
+    private var isInFront: Bool {
+        scenePhase == .active && openSheet == nil && !isBehindSheet && !player.isShowingAudioAlert
     }
 
     /// Anyone who chose larger text should get it, so those sizes scroll instead.
@@ -72,7 +78,7 @@ struct ContentView: View {
         .ignoresSafeArea(.keyboard)
         .background(.black)
         .preferredColorScheme(.dark)
-        .audioAlert(for: player, isInFront: !isBehindSheet)
+        .audioAlert(for: player, isInFront: !isBehindSheet && !ageCheck.isAsking)
         .onChange(of: openSheet, initial: true) {
             if openSheet != nil { isBehindSheet = true }
         }
@@ -87,8 +93,9 @@ struct ContentView: View {
                 case .settings: SettingsSheet(player: player)
                 }
             }
-            .audioAlert(for: player, isInFront: openSheet != nil)
+            .audioAlert(for: player, isInFront: openSheet != nil && !ageCheck.isAsking)
         }
+        .ageCheck(ageCheck, canAsk: isInFront)
         // Catches anything that changed while the app was suspended.
         .onChange(of: scenePhase) {
             guard scenePhase == .active else { return }
@@ -187,5 +194,5 @@ struct ContentView: View {
 }
 
 #Preview {
-    ContentView(player: Player(), favorites: Favorites())
+    ContentView(player: Player(), favorites: Favorites(), ageCheck: AgeCheck())
 }

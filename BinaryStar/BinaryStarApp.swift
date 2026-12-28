@@ -12,6 +12,7 @@ import SwiftUI
 struct BinaryStarApp: App {
     private let player: Player
     private let favorites: Favorites
+    private let ageCheck = AgeCheck()
 
     /// iOS can launch the app without a screen, just to run an action. So the
     /// objects that actions use are ready before any view is.
@@ -27,8 +28,9 @@ struct BinaryStarApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView(player: player, favorites: favorites)
+            ContentView(player: player, favorites: favorites, ageCheck: ageCheck)
                 .modifier(ShortcutUpdates(player: player, favorites: favorites))
+                .modifier(SystemAgeRangeProvider())
         }
     }
 }
