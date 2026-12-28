@@ -4,6 +4,8 @@
 <dict>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Binary Star doesn't read your Health data. It only saves your Mindful Minutes.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Binary Star adds the time you spend listening to your Mindful Minutes.</string>
 	<key>UIBackgroundModes</key>
