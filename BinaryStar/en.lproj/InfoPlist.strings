@@ -1,0 +1,2 @@
+/* The Shortcuts button in Settings shows this name. Without it, that is the project’s name, without the space. */
+"CFBundleName" = "Binary Star";

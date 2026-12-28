@@ -20,6 +20,7 @@ Open only the rows a change needs. Search with `grep` for an existing helper bef
 | App to audio thread | `Audio/ToneControls`, `Audio/ToneRenderer` | `NoiseSwitchTests`, `PairTests`, `AudioEngineTests` |
 | Engine, session, headphones | `Audio/AudioEngineHost`, `Audio/AudioSessionEvents`, `Model/OutputHint` | `AudioEngineTests` |
 | Playback state, lock screen | `Player`, `NowPlaying` | `PlayerTests` |
+| Siri and Shortcuts: actions, phrases, what can be named | `Intents/*`, `Player`, `BinaryStarApp` | `IntentTests`, `PlayerTests` |
 | Alert when audio can't start | `Player`, `Views/AudioAlert`, `ContentView` | `AudioAlertTests` |
 | Mindful Minutes, Health switch | `HealthStore`, `BackgroundTask`, `Player`, `Views/SaveToHealthSwitch` | `MindfulMinutesTests`, `PlayerTests`, `TimerSheetTests` |
 | Saved settings, limits | `Model/Settings`, `Model/Frequency` | `ModelTests` |
@@ -95,6 +96,7 @@ Follow this unless the prompt asks for something else.
 - Nothing on screen flashes or pulses at the beat rate, because it could trigger seizures.
 - No text claims that the app improves health or causes a mental state. The brainwave labels in `Model/Beat`, such as "Theta · Deep meditation", are the one exception: they name the ranges and aren't promises, so keep them as they are.
 - The app only writes Mindful Minutes to Apple Health, and never reads or asks to read Health data. Tests use `FakeHealth`, never the real store or its permission sheet.
+- A phrase for Siri can hold only one parameter, and must include the app's name as `\(.applicationName)`.
 - The app is always dark, and supports VoiceOver, Dynamic Type, and Reduce Motion.
 - All sound is generated in code, with no audio files, and only Apple frameworks are used.
 - Work on a branch and open a pull request. Never push to `main`.

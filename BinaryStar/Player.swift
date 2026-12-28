@@ -65,6 +65,9 @@ final class Player {
     @ObservationIgnored private var beatAmounts = (wake: 0.0, easeIn: 0.0)
     @ObservationIgnored private var isOnLockScreen = false
     @ObservationIgnored private var resumesAfterInterruption = false
+    /// The latest stop without a fade. A new start waits for it, or a late stop
+    /// would silence the new sound.
+    @ObservationIgnored private var engineStop: Task<Void, Never>?
     @ObservationIgnored private var progressTask: Task<Void, Never>?
     @ObservationIgnored private var nowPlayingTask: Task<Void, Never>?
 
@@ -112,22 +115,8 @@ final class Player {
     func pause() {
         resumesAfterInterruption = false
         guard isPlaying else { return }
-        isPlaying = false
-        endListening()
-        let command = controls.send(.stop)
-        progressTask?.cancel()
-        updateNowPlaying()
-        Task {
-            await engine.stopAfterFade()
-            // Unless play was pressed since. Losing headphones cuts the fade short.
-            let isStillPaused = controls.command == command || controls.command.action == .cut
-            if isStillPaused, isTimeUp {
-                // The end bell was all that was left, so there's nothing to go back to.
-                finishSession()
-            } else {
-                refreshProgress()
-            }
-        }
+        let command = beginFadeOut()
+        Task { await completeFadeOut(command, endsSession: false) }
     }
 
     func resetTimer() {
@@ -136,16 +125,53 @@ final class Player {
         updateNowPlaying()
     }
 
+    private func beginFadeOut() -> ToneControls.Command {
+        isPlaying = false
+        endListening()
+        let command = controls.send(.stop)
+        progressTask?.cancel()
+        updateNowPlaying()
+        return command
+    }
+
+    /// Returns once the sound is off, or playing again.
+    private func completeFadeOut(_ command: ToneControls.Command, endsSession: Bool) async {
+        await engine.stopAfterFade()
+        // Unless play was pressed since. Losing headphones cuts the fade short.
+        let isStillPaused = controls.command == command || controls.command.action == .cut
+        // After the end bell, there's nothing to go back to.
+        if isStillPaused, endsSession || isTimeUp {
+            await finishSession().value
+        } else {
+            refreshProgress()
+        }
+    }
+
     private func start(automatic: Bool) {
+        let command = beginPlaying()
+        Task {
+            do {
+                try await startEngine(for: command, automatic: automatic)
+            } catch {
+                isShowingAudioAlert = true
+            }
+        }
+    }
+
+    /// - Parameter prepare: Changes to make first, such as to the settings.
+    private func beginPlaying(after prepare: () -> Void = {}) -> ToneControls.Command {
         resumesAfterInterruption = false
+        // Read first, because the changes can restart the timer.
+        let isFadingOut = isFadingOut
+        let heardAmounts = controls.beatAmounts ?? beatAmounts
+        prepare()
         if !isPlaying {
             // Playing again before a fade-out is over carries on with what's still
             // being heard. Otherwise an ease-in begins at 12 Hz, and the screen
             // goes there right away.
-            let isFadingOut = isFadingOut
             // The end bell was paused and has just gone silent, so this is a new session.
             if isTimeUp, !isFadingOut { restartTimer() }
-            beatAmounts = isFadingOut ? controls.beatAmounts ?? beatAmounts : startingAmounts
+            beatAmounts = isFadingOut ? heardAmounts : startingAmounts
             listeningStart = now()
         }
         isPlaying = true
@@ -154,17 +180,22 @@ final class Player {
         followProgress()
         isOnLockScreen = true
         updateNowPlaying()
-        Task {
-            do {
-                let result = try await engine.start(automatic: automatic)
-                isShowingAudioAlert = false
-                if result == .headphonesGone, controls.command == command { stopImmediately() }
-            } catch {
-                guard controls.command == command else { return }
-                stopImmediately()
-                isShowingAudioAlert = true
-            }
-            refreshHints()
+        return command
+    }
+
+    /// Returns once the engine is running. Throws if it can't, unless the command
+    /// has changed since, such as to a pause.
+    private func startEngine(for command: ToneControls.Command, automatic: Bool) async throws {
+        defer { refreshHints() }
+        await engineStop?.value
+        do {
+            let result = try await engine.start(automatic: automatic)
+            isShowingAudioAlert = false
+            if result == .headphonesGone, controls.command == command { stopImmediately() }
+        } catch {
+            guard controls.command == command else { return }
+            stopImmediately()
+            throw error
         }
     }
 
@@ -186,7 +217,54 @@ final class Player {
         progressTask?.cancel()
         refreshProgress()
         updateNowPlaying()
-        Task { await engine.stopNow() }
+        engineStop = Task { await engine.stopNow() }
+    }
+
+    // MARK: - Siri and Shortcuts
+
+    /// Starts a new session with this sound or length, which become the settings.
+    /// With neither, it's the same as pressing play.
+    ///
+    /// Returns once the engine is running, because iOS may suspend the app right
+    /// after an action. If audio can't start, it throws instead of showing the alert.
+    func startSession(sound: Sound? = nil, minutes: Int? = nil) async throws {
+        // Usually noticed within 200 milliseconds, but this may come first.
+        if isPlaying, controls.hasFinishedSession { finishSession() }
+
+        let command: ToneControls.Command
+        if sound != nil || minutes != nil {
+            command = beginPlaying {
+                var settings = settings
+                if let sound { settings.sound = sound }
+                if let minutes { settings.timerMinutes = minutes }
+                self.settings = settings
+                // Always, and not with `restartTimer`, which leaves a paused end bell alone.
+                // It comes before the play command, so that the old countdown is never heard.
+                controls.restartTimer(length: settings.sessionLength)
+            }
+        } else {
+            command = isPlaying ? controls.command : beginPlaying()
+        }
+        do {
+            try await startEngine(for: command, automatic: false)
+        } catch {
+            Self.log(error, while: "starting for an action", category: "Audio")
+            throw AudioStartError()
+        }
+    }
+
+    /// Fades out and ends the session, so that the next one starts from the full
+    /// time. Playing again during the fade keeps the session. Returns once the sound is off.
+    func stopSession() async {
+        // Siri interrupts the sound while it listens, and it must not come back.
+        resumesAfterInterruption = false
+        if isPlaying { _ = beginFadeOut() }
+        if isFadingOut {
+            // The timer restarts only after the fade, or a Sleep ending would get louder again.
+            await completeFadeOut(controls.command, endsSession: true)
+        } else {
+            await finishSession().value
+        }
     }
 
     // MARK: - Timer
@@ -218,7 +296,9 @@ final class Player {
         }
     }
 
-    private func finishSession() {
+    /// The task is done once the engine has stopped.
+    @discardableResult
+    private func finishSession() -> Task<Void, Never> {
         isPlaying = false
         endListening()
         resumesAfterInterruption = false
@@ -229,7 +309,7 @@ final class Player {
         isOnLockScreen = false
         nowPlayingTask?.cancel()
         nowPlaying?.clear()
-        Task { await engine.finish() }
+        return Task { await engine.finish() }
     }
 
     private func refreshProgress() {
@@ -281,7 +361,7 @@ final class Player {
             try await health.requestPermission()
             settings.savesToHealth = health.permission == .allowed
         } catch {
-            Self.logHealthError(error, while: "asking for permission")
+            Self.log(error, while: "asking for permission", category: "Health")
             settings.savesToHealth = false
         }
         isShowingHealthAlert = !settings.savesToHealth
@@ -306,16 +386,16 @@ final class Player {
             do {
                 try await health.save(from: start, to: end)
             } catch {
-                Self.logHealthError(error, while: "saving")
+                Self.log(error, while: "saving", category: "Health")
             }
             backgroundTask.end()
         }
     }
 
     /// Only the kind of error, because its text could include health data.
-    private static func logHealthError(_ error: any Error, while action: String) {
+    private static func log(_ error: any Error, while action: String, category: String) {
         let error = error as NSError
-        Logger(subsystem: "com.mrlonis.BinaryStar", category: "Health")
+        Logger(subsystem: "com.mrlonis.BinaryStar", category: category)
             .error("Failed \(action, privacy: .public): \(error.domain, privacy: .public) \(error.code)")
     }
 

@@ -3,6 +3,7 @@
 //  BinaryStarTests
 //
 
+import AVFAudio
 import Foundation
 import MediaPlayer
 import Testing
@@ -585,6 +586,237 @@ struct PlayerTests {
         player.pause()
         let later = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
         #expect(later === artwork, "It's loaded only once")
+    }
+
+    // MARK: - Siri and Shortcuts
+
+    /// Waits until the audio thread is really playing, with this much time left or a little less.
+    private func expectPlaying(from seconds: Double, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        #expect(player.isPlaying && !player.isShowingAudioAlert, sourceLocation: sourceLocation)
+        try #require(await eventually { player.controls.beatAmounts != nil }, sourceLocation: sourceLocation)
+        let first = player.controls.timeRemaining
+        #expect(first <= seconds && first > seconds - 3, "\(first)", sourceLocation: sourceLocation)
+        #expect(try await eventually { player.controls.timeRemaining < first }, sourceLocation: sourceLocation)
+        #expect(player.isPlaying, sourceLocation: sourceLocation)
+    }
+
+    /// Plays from partway through a 10-minute session.
+    private func playPartway(remaining: Double = 300) async throws {
+        player.settings.timerMinutes = 10
+        try await expectAudio(timer: remaining) { player.play() }
+        try await Task.sleep(for: .milliseconds(500))
+    }
+
+    private func waitForSilence() async throws {
+        let command = player.controls.command
+        try #require(await eventually(within: 3) { player.controls.isSilent(after: command) })
+    }
+
+    @Test func aPlainStartIsTheSameAsPlay() async throws {
+        player.settings.timerMinutes = 10
+        let settings = player.settings
+        try await player.startSession()
+        try await expectPlaying(from: 600)
+
+        // Already playing, so there's nothing to do.
+        let command = player.controls.command, timerNumber = player.controls.timer.number
+        try await player.startSession()
+        #expect(player.controls.command == command && player.controls.timer.number == timerNumber)
+        #expect(player.isPlaying && player.settings == settings)
+        player.pause()
+    }
+
+    @Test func aPlainStartCarriesOnWithAPausedCountdown() async throws {
+        try await playPartway()
+        player.pause()
+        try await waitForSilence()
+        let paused = player.controls.timeRemaining
+        try await player.startSession()
+        try await expectPlaying(from: paused)
+        player.pause()
+    }
+
+    @Test func startingWithAFavoriteOrALengthChangesTheSettings() async throws {
+        player.settings.timerMinutes = 10
+        player.settings.endsWithBell = true
+        var expected = player.settings
+
+        try await player.startSession(sound: other)
+        expected.sound = other
+        #expect(player.settings == expected)
+        try await expectPlaying(from: 600)
+
+        try await player.startSession(minutes: 25)
+        expected.timerMinutes = 25
+        #expect(player.settings == expected)
+        try await expectPlaying(from: 1_500)
+
+        let surf = Sound(left: 200, right: 206, noiseLevel: 0.2, noiseType: .oceanSurf)
+        try await player.startSession(sound: surf, minutes: 20)
+        expected.sound = surf
+        expected.timerMinutes = 20
+        #expect(player.settings == expected)
+        try await expectPlaying(from: 1_200)
+        let defaults = try #require(UserDefaults(suiteName: "PlayerTests"))
+        #expect(Settings(from: defaults) == expected, "It survives a relaunch")
+        player.pause()
+    }
+
+    @Test func aFavoriteWithoutATimerPlaysUntilPaused() async throws {
+        try await player.startSession(sound: other)
+        #expect(player.isPlaying && player.secondsRemaining == nil)
+        #expect(try await eventually { player.controls.beatAmounts != nil })
+        player.pause()
+    }
+
+    enum Moment: CaseIterable {
+        case playing, fadingOut, paused, ringing, fadingOutTheBell
+    }
+
+    /// Even with the length that's already set.
+    @Test(arguments: Moment.allCases, [true, false])
+    func namingSomethingBeginsAFreshSession(during moment: Moment, isLength: Bool) async throws {
+        switch moment {
+        case .playing, .fadingOut, .paused: try await playPartway()
+        case .ringing, .fadingOutTheBell: try await playToTheEndBell()
+        }
+        if ![.playing, .ringing].contains(moment) { player.pause() }
+        if moment == .paused { try await waitForSilence() }
+
+        if isLength {
+            try await player.startSession(minutes: 10)
+        } else {
+            try await player.startSession(sound: other)
+        }
+        try await expectPlaying(from: 600)
+        // Whatever the pause was still waiting for doesn't end the new session.
+        try await Task.sleep(for: .seconds(1))
+        #expect(player.isPlaying && player.controls.timeRemaining > 595)
+        player.pause()
+    }
+
+    /// The old countdown's sound was at 12 Hz, and so is the new one's.
+    @Test func aFreshSessionNeverFlashesTheChosenBeat() async throws {
+        turnOnEaseIn()
+        try await player.startSession()
+        try #require(await eventually { player.secondsRemaining == 599 })
+        player.pause()
+        try await player.startSession(minutes: 10)
+        #expect(try await readings(for: 1) == [12])
+        try await player.startSession(minutes: 20)
+        #expect(try await readings(for: 1) == [12])
+        player.pause()
+    }
+
+    @Test func pausingWhileItStartsIsNotAnError() async throws {
+        let start = Task { try await player.startSession(minutes: 10) }
+        try #require(await eventually { player.isPlaying })
+        player.pause()
+        try await start.value
+        #expect(!player.isPlaying && !player.isShowingAudioAlert)
+    }
+
+    /// Makes iOS refuse to turn the audio on, as it does during a phone call.
+    @Test func startingThrowsWithoutAnAlertWhenAudioCannotStart() async throws {
+        let method = try #require(class_getInstanceMethod(AVAudioSession.self, NSSelectorFromString("setActive:withOptions:error:")))
+        let refuse: @convention(block) (AnyObject, Bool, UInt, UnsafeMutableRawPointer?) -> Bool = { _, _, _, _ in false }
+        let original = method_setImplementation(method, imp_implementationWithBlock(refuse))
+        defer { method_setImplementation(method, original) }
+
+        await #expect(throws: AudioStartError.self) { try await player.startSession(minutes: 20) }
+        #expect(!player.isPlaying && !player.isShowingAudioAlert)
+        #expect(player.settings.timerMinutes == 20 && player.secondsRemaining == 1_200)
+
+        // The Play button still shows it.
+        player.play()
+        #expect(try await eventually { player.isShowingAudioAlert })
+        #expect(!player.isPlaying)
+    }
+
+    /// The session is over, and the sound is off.
+    private func expectEnded(minutes: Int = 10) {
+        #expect(!player.isPlaying && !player.isTimerRunning && player.secondsRemaining == minutes * 60)
+        #expect(player.controls.isSilent(after: player.controls.command) || player.controls.command.action == .cut)
+        #expect(MPNowPlayingInfoCenter.default().nowPlayingInfo == nil)
+    }
+
+    @Test(arguments: Moment.allCases)
+    func stoppingEndsTheSession(during moment: Moment) async throws {
+        switch moment {
+        case .playing, .fadingOut, .paused: try await playPartway()
+        case .ringing, .fadingOutTheBell: try await playToTheEndBell()
+        }
+        if ![.playing, .ringing].contains(moment) { player.pause() }
+        if moment == .paused { try await waitForSilence() }
+        await player.stopSession()
+        expectEnded()
+        try await expectAFullNewSession()
+    }
+
+    @Test func stoppingWhenNothingHasPlayedDoesNothing() async throws {
+        player.settings.timerMinutes = 10
+        let settings = player.settings
+        await player.stopSession()
+        expectEnded()
+        #expect(player.settings == settings)
+        try await expectAFullNewSession()
+    }
+
+    /// Near a Sleep ending, a fresh countdown would turn the sound back up.
+    @Test func theTimerWaitsForTheFadeWhenStopping() async throws {
+        try await playPartway(remaining: 60)
+        let timerNumber = player.controls.timer.number
+        let stop = Task { await player.stopSession() }
+        try #require(await eventually { !player.isPlaying })
+        let command = player.controls.command
+        #expect(command.action == .stop, "It fades")
+        while !player.controls.isSilent(after: command), player.controls.command == command {
+            #expect(player.controls.timer.number == timerNumber)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        await stop.value
+        expectEnded()
+    }
+
+    @Test func playingAgainWhileStoppingKeepsTheSession() async throws {
+        try await playPartway()
+        let stop = Task { await player.stopSession() }
+        try #require(await eventually { !player.isPlaying })
+        player.play()
+        await stop.value
+        try await Task.sleep(for: .seconds(1))
+        #expect(player.isPlaying && player.controls.timeRemaining < 300)
+        player.pause()
+    }
+
+    /// Siri interrupts the app while it listens.
+    @Test func stoppingAfterAnInterruptionIsForGood() async throws {
+        try await playPartway()
+        player.handle(.interruptionBegan)
+        await player.stopSession()
+        player.handle(.interruptionEnded(shouldResume: true))
+        try await Task.sleep(for: .milliseconds(500))
+        expectEnded()
+    }
+
+    @Test func startingAfterAnInterruptionPlaysAndSavesEachStretchOnce() async throws {
+        player.settings.savesToHealth = true
+        try await playPartway()
+        let first = listen(for: 90)
+        player.handle(.interruptionBegan)
+        clock.now += 5
+        try await player.startSession(minutes: 10)
+        player.handle(.interruptionEnded(shouldResume: true))
+        try await expectPlaying(from: 600)
+        // Naming something while it plays doesn't split the listening.
+        let start = clock.now
+        listen(for: 60)
+        try await player.startSession(sound: other)
+        listen(for: 60)
+        await player.stopSession()
+        clock.now += 300
+        await player.stopSession()
+        try await expectSaved([first, DateInterval(start: start, end: start + 120)])
     }
 
     // MARK: - Apple Health

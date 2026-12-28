@@ -591,7 +591,7 @@ struct BinaryStarUITests {
     @Test func settingsPassTheAccessibilityAudit() async throws {
         try await launch()
         try await openSettings()
-        try expectNoSheetProblems()
+        try expectNoSheetProblems(hasShortcutsButton: true)
     }
 
     @Test func largestTextSizeFitsInSettings() async throws {
@@ -609,10 +609,31 @@ struct BinaryStarUITests {
         #expect(heights[1][0] > 1.8 * heights[0][0] && heights[1][1] > 1.3 * heights[0][1], "\(heights)")
     }
 
+    /// Apple's button, which opens the Shortcuts app. Doesn't tap it, to stay in this app.
+    @Test func theShortcutsButtonIsEasyToReach() async throws {
+        for arguments in [[], Self.largestTextSize] {
+            try await launch(arguments)
+            try await openSettings()
+            let button = app.buttons.matching(NSPredicate(format: "label == 'Binary Star shortcuts'")).firstMatch
+            try await reveal(button)
+            #expect(button.frame.height >= 43.9 && button.frame.width >= 43.9, "\(button.frame)")
+            #expect(button.frame.minX >= 0 && button.frame.maxX <= app.frame.maxX)
+        }
+        keepScreenshot("Shortcuts button, largest text")
+    }
+
     /// Leaves out the check that text can grow. It enlarges the text and then
     /// reports the rows that this pushes off the screen.
-    private func expectNoSheetProblems() throws {
-        let problems = try auditIssues()
+    ///
+    /// - Parameter hasShortcutsButton: Leaves out one report that text may be clipped. It's
+    ///   about the text inside Apple's own button, and goes away with the button.
+    private func expectNoSheetProblems(hasShortcutsButton: Bool = false) throws {
+        var issues = try auditIssues()
+        if hasShortcutsButton,
+           let index = issues.firstIndex(where: { $0.auditType == .textClipped && $0.element == nil }) {
+            issues.remove(at: index)
+        }
+        let problems = issues
             .filter { !isFalseAlarm($0) && $0.auditType != .dynamicType }
             // On iOS 18, the audit misreads a row that the edge of the screen cuts
             // in two, and can't name it. Without any one of the sections, so that

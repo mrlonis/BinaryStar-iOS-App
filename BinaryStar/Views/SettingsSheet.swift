@@ -3,6 +3,7 @@
 //  BinaryStar
 //
 
+import AppIntents
 import SwiftUI
 
 /// What applies to the whole app.
@@ -15,6 +16,13 @@ struct SettingsSheet: View {
         NavigationStack {
             List {
                 SaveToHealthSection(player: player)
+                Section {
+                    ShortcutsLink()
+                        .shortcutsLinkStyle(.darkOutline)
+                        .frame(maxWidth: .infinity)
+                } footer: {
+                    Text("Say “Start Binary Star” to Siri, or name a favorite or a length. To use both at once, make your own shortcut.")
+                }
                 Section {
                     LabeledContent("Version", value: Self.version)
                         .accessibilityElement(children: .combine)
