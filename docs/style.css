@@ -60,6 +60,15 @@ p {
   margin: 0 0 1rem;
 }
 
+ul {
+  margin: 0 0 1rem;
+  padding-left: 1.5rem;
+}
+
+li {
+  margin-bottom: 0.4rem;
+}
+
 a {
   color: var(--link);
 }
