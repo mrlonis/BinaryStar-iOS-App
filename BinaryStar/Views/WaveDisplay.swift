@@ -11,10 +11,20 @@ import SwiftUI
 struct WaveDisplay: View {
     let traces: WaveTraces
     let isPlaying: Bool
+    var heights = Heights.phone
+    /// Pass one in to go on from the same place when the waves move to another part of the screen.
+    var scroller = Scroller()
+
+    /// The shortest and tallest that the waves can be, without their labels.
+    nonisolated struct Heights: Equatable {
+        let ear: ClosedRange<CGFloat>
+        let both: ClosedRange<CGFloat>
+
+        static let phone = Heights(ear: 26...38, both: 44...80)
+    }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @State private var scroller = Scroller()
 
     var body: some View {
         let isMoving = isPlaying && !reduceMotion && scenePhase == .active
@@ -35,13 +45,13 @@ struct WaveDisplay: View {
 
     private func waves(_ scroll: WaveScroll, labeled: Bool) -> some View {
         GrowingStack(spacing: 6) {
-            trace(labeled ? "Left ear" : nil, color: .leftEar, heights: 26...38) { context, size in
+            trace(labeled ? "Left ear" : nil, color: .leftEar, heights: heights.ear) { context, size in
                 drawTone(cycles: traces.leftCycles, phase: scroll.left, color: .leftEar, in: context, size: size)
             }
-            trace(labeled ? "Right ear" : nil, color: .rightEar, heights: 26...38) { context, size in
+            trace(labeled ? "Right ear" : nil, color: .rightEar, heights: heights.ear) { context, size in
                 drawTone(cycles: traces.rightCycles, phase: scroll.right, color: .rightEar, in: context, size: size)
             }
-            trace(labeled ? "Both ears together, one second" : nil, color: .beat, heights: 44...80) { context, size in
+            trace(labeled ? "Both ears together, one second" : nil, color: .beat, heights: heights.both) { context, size in
                 drawCombined(scroll, in: context, size: size)
             }
         }
@@ -97,7 +107,7 @@ struct WaveDisplay: View {
     }
 
     /// Remembers the scroll position between frames.
-    private final class Scroller {
+    final class Scroller {
         private var scroll = WaveScroll()
         private var lastDate: Date?
 

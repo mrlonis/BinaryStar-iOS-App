@@ -1,10 +1,10 @@
 # Binary Star
 
-A SwiftUI binaural beats app for iPhone, iOS 18 and later. No packages. Folders are synced with the targets, so new files need no project edit.
+A SwiftUI binaural beats app for iPhone and iPad, iOS 18 and iPadOS 18 and later. No packages. Folders are synced with the targets, so new files need no project edit.
 
 ## Which files to open
 
-Open only the rows a change needs. Search with `grep` for an existing helper before writing one. Don't read all the tests: open the matching file, and in `BinaryStarUITests.swift` (over 1,700 lines) find the `// MARK:` section and read only that.
+Open only the rows a change needs. Search with `grep` for an existing helper before writing one. Don't read all the tests: open the matching file, and in `BinaryStarUITests.swift` (over 2,000 lines) find the `// MARK:` section and read only that.
 
 | Change | App files, in `BinaryStar/` | Tests, in `BinaryStarTests/` |
 |---|---|---|
@@ -27,8 +27,8 @@ Open only the rows a change needs. Search with `grep` for an existing helper bef
 | Saved settings, limits | `Model/Settings`, `Model/Frequency` | `ModelTests` |
 | Favorites | `Favorites`, `Model/Favorite`, `Views/Favorites*` | `FavoriteTests`, `LayeredFavoriteTests` |
 | Beat text | `Model/Beat`, `Model/Beats`, `Views/BeatReadout` | `BeatsTests`, `ModelTests` |
-| Main screen layout, which sheet is open | `ContentView`, `Views/GrowingStack` | `GrowingStackTests` |
-| Space for the buttons iPadOS draws over the window | `Views/WindowControls`, `ContentView` | `WindowControlsTests` |
+| Main screen layouts, which sheet is open | `Views/ScreenLayout`, `ContentView`, `Views/GrowingStack` | `ScreenLayoutTests`, `GrowingStackTests`, and `// MARK: - iPad` in the UI tests |
+| Space for the window buttons that iPadOS draws at the top left | `Views/WindowControls`, `ContentView` | `WindowControlsTests` |
 | Waves | `Model/WaveTraces`, `Views/WaveDisplay` | `WaveTracesTests`, `WaveDisplayTests` |
 | Timer row | `Views/TimerControl` | `TimerSheetTests` |
 | Timer sheet, lengths | `Views/TimerSheet`, `Views/ChoiceGrid`, `Model/Settings` | `TimerSheetTests`, `TimerLengthTests` |
@@ -58,17 +58,19 @@ xcodebuild test-without-building -scheme BinaryStar -derivedDataPath /tmp/Binary
 - `-collect-test-diagnostics never` matters: without it, one failed test keeps `xcodebuild` busy for minutes after the tests are over.
 - One UI test: `-only-testing:'BinaryStarUITests/BinaryStarUITests/resetIsEasyToTap()'`. Keep the parentheses, and argument labels as in `name(minutes:)`. Without them nothing runs and it still says it succeeded, so look for `Test run with` and the count.
 - The four phones: `iPhone SE (3rd generation)` and `iPhone 13 mini` with `OS=18.0`, `iPhone 17e` and `iPhone 18 Pro` with `OS=27.3`.
+- The two iPads: `iPad Air 11-inch (M4)` with `OS=27.3`, and `iPad mini (6th generation)` with `OS=18.0`. The app's window must be full screen on them, and iPadOS remembers its size, so make it full screen again after trying a smaller one.
 - Full run: repeat `-destination` for each phone, and use a separate log for each command.
-  - UI: `-only-testing:BinaryStarUITests` on all four phones at once, in one launch, with parallel testing off.
-  - Unit: `-only-testing:BinaryStarTests -skip-testing:BinaryStarTests/PlayerTests -parallel-testing-enabled YES`, two phones at a time. Four overload the Mac.
+  - UI: `-only-testing:BinaryStarUITests` on all four phones at once, in one launch, with parallel testing off. Then the same on the iPad Air.
+  - UI on the iPad mini: only the tests under `// MARK: - iPad`.
+  - Unit: `-only-testing:BinaryStarTests -skip-testing:BinaryStarTests/PlayerTests -parallel-testing-enabled YES`, two devices at a time, on the four phones and the iPad Air. Four overload the Mac.
   - Then `-only-testing:BinaryStarTests/PlayerTests` by itself, with parallel testing off, because it plays real audio.
 
 ## Checking routine
 
 Follow this unless the prompt asks for something else.
 
-- While working, run only the affected tests, on the iPhone SE (3rd generation) with iOS 18.
-- Before the pull request, run everything once on all four phones. If something fails, rerun only that while fixing it. If the fix changes app code, finish with one more full run.
+- While working, run only the affected tests, on the iPhone SE (3rd generation) with iOS 18. If the main screen or a sheet changed, also on the iPad Air.
+- Before the pull request, run everything once on all four phones and the iPad Air, and the iPad section on the iPad mini. If something fails, rerun only that while fixing it. If the fix changes app code, finish with one more full run.
 - Don't rerun tests when nothing changed.
 - Compare audio with `main` only when the audio code changed.
 - Outside the test suite, check accessibility and large text only on screens that changed.
@@ -90,12 +92,15 @@ Follow this unless the prompt asks for something else.
 ## Rules
 
 - Code that runs on the audio thread (`BinauralGenerator.render` and all it calls) must not lock, allocate, log, wait, or call Objective-C. Avoid arrays and stored statics there, and use separate properties and computed statics.
+- The main screen's layout is chosen from the window's size and the text size, never from the kind of device. All layouts share one scroll view with the controls in it, because the alert for typing a frequency closes if its row becomes a different view.
+- iPhone is portrait only. iPad rotates and resizes, and neither may interrupt the sound, reset the timer, or close a sheet or alert.
+- The app has one window. `UIApplicationSupportsMultipleScenes` stays `false`, because the player is shared.
 - The app defaults to the main actor. Audio and model types must be `nonisolated`, or the render closure crashes.
 - Settings reach the audio thread only through the atomics in `ToneControls`. Values that must change together share one atomic.
 - Every audible change is smoothed, with no clicks or jumps, even when changed again partway through a fade.
 - One pair of tones must sound exactly as before. Don't re-record `OnePairRecordingTests` to make it pass.
 - The app hasn't been released, so stored data may change freely until it is, with nothing to migrate. Missing or bad stored values must still never crash it: settings fall back to a default, and a favorite with one is skipped.
-- Tests can't tell how something sounds or behaves on a real iPhone. Say so in the pull request, with what to listen for.
+- Tests can't tell how something sounds or behaves on a real iPhone or iPad. Say so in the pull request, with what to listen for.
 - The left and right tones never mix.
 - Nothing on screen flashes or pulses at the beat rate, because it could trigger seizures.
 - No text claims that the app improves health or causes a mental state. The brainwave labels in `Model/Beat`, such as "Theta · Deep meditation", are the one exception: they name the ranges and aren't promises, so keep them as they are.

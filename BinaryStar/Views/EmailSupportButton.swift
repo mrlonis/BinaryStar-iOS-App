@@ -51,6 +51,7 @@ private extension SupportEmail.Device {
         let outputs = session.currentRoute.outputs
         return Self(
             model: modelCode,
+            systemName: UIDevice.current.systemName,
             systemVersion: UIDevice.current.systemVersion,
             appVersion: Bundle.main.version,
             appBuild: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
@@ -61,7 +62,7 @@ private extension SupportEmail.Device {
         )
     }
 
-    /// `UIDevice.model` only says "iPhone".
+    /// `UIDevice.model` only says "iPhone" or "iPad".
     private static var modelCode: String {
         var system = utsname()
         uname(&system)

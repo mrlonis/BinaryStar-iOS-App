@@ -13,12 +13,17 @@ struct BeatReadout: View {
     /// the largest text size.
     static let smallestScale = 0.25
     static let fullSize = 52.0
+    static let largeSize = 76.0
+    /// Whether to use the large size where there's height for it.
+    var canBeLarge = false
+    @ScaledMetric(relativeTo: .largeTitle) private var largeSize = largeSize
     @ScaledMetric(relativeTo: .largeTitle) private var size = fullSize
     @ScaledMetric(relativeTo: .largeTitle) private var compactSize = 44
 
     var body: some View {
         VStack(spacing: 2) {
             ViewThatFits(in: .vertical) {
+                if canBeLarge { frequency(size: largeSize) }
                 frequency(size: size)
                 frequency(size: compactSize)
             }

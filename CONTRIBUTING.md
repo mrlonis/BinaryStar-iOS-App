@@ -6,7 +6,7 @@ Binary Star is a small app that I look after in my own time. I may take a while 
 
 ## Report a bug
 
-[Open an issue](https://github.com/mrlonis/BinaryStar-iOS-App/issues) and say what happened, what you expected, your iPhone model and iOS version, and the app's version, which is at the bottom of Settings in the app. For a sound problem, add your headphones and your sound settings.
+[Open an issue](https://github.com/mrlonis/BinaryStar-iOS-App/issues) and say what happened, what you expected, your iPhone or iPad model and iOS or iPadOS version, and the app's version, which is at the bottom of Settings in the app. For a sound problem, add your headphones and your sound settings.
 
 Issues are public, so leave out anything private. You can email me at [mrlonis.apps@gmail.com](mailto:mrlonis.apps@gmail.com) instead.
 
@@ -24,7 +24,7 @@ The [README](README.md#build-it) explains how to build the app. [CLAUDE.md](CLAU
 - Keep each pull request to one change.
 - Follow the rules in CLAUDE.md. The main ones are that the left and right tones never mix, every change in sound glides, all sound is generated in code, only Apple's frameworks are used, and nothing on screen flashes or pulses at the beat rate.
 - Run the tests that match your change, and add one if you fix a bug or change behavior. You don't need to run the full set.
-- If you change the sound, listen to it with headphones on a real iPhone if you can, and say what you heard.
+- If you change the sound, listen to it with headphones on a real iPhone or iPad if you can, and say what you heard.
 - Leave out changes to the signing team, bundle identifier, and version number.
 
 ## What you agree to when you send code

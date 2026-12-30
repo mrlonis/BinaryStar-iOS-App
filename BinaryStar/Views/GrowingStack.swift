@@ -16,9 +16,15 @@ struct GrowingStack: Layout {
     }
 
     let spacing: CGFloat
+    /// The rows move apart up to this once they're all at full size and there's
+    /// still height to spare. Nil keeps them at `spacing`.
+    var maxSpacing: CGFloat?
     /// The height to fill. Nil means whatever the stack is offered, but a
     /// scroll view offers no particular height.
     var height: CGFloat?
+    /// Tried before `compact`. Rows that can't grow, but have a smaller size, get
+    /// the next one down.
+    var medium: Compact?
     /// Rows that can shrink also do so. Nil leaves everything as it is.
     var compact: Compact?
 
@@ -52,26 +58,42 @@ struct GrowingStack: Layout {
         let natural = heights(offering: nil)
         guard var available = height ?? proposal.height else { return (natural.map { (nil, $0) }, spacing) }
 
-        var offer: CGFloat?
+        let full = heights(offering: .infinity)
+        let offered = available
+        var offers = [CGFloat?](repeating: nil, count: natural.count)
         var start = natural
         var spacing = spacing
-        if let compact, total(natural, spacing: spacing) > available {
-            offer = 0
+        if let medium, total(start, spacing: spacing) > available {
+            for index in natural.indices where full[index] <= natural[index] {
+                // Just too little for the present size.
+                let offer = max(natural[index] - 1, 0)
+                offers[index] = offer
+                start[index] = subviews[index].sizeThatFits(ProposedViewSize(width: proposal.width, height: offer)).height
+            }
+            spacing = medium.spacing
+            available = offered + medium.extraHeight
+        }
+        if let compact, total(start, spacing: spacing) > available {
+            offers = offers.map { _ in 0 }
             start = heights(offering: 0)
             spacing = compact.spacing
-            available += compact.extraHeight
+            available = offered + compact.extraHeight
         }
 
         // A row that has shrunk can grow from there all the way to its full height.
         // One that can only shrink stays small, even if there's height to spare.
-        let full = heights(offering: .infinity)
         let room = natural.indices.map { full[$0] > natural[$0] ? full[$0] - start[$0] : 0 }
         let totalRoom = room.reduce(0, +)
         let spare = max(available - total(start, spacing: spacing), 0)
         let growth = totalRoom > 0 ? min(spare / totalRoom, 1) : 0
-        let rows = zip(start, room).map { height, room -> Row in
-            let grown = height + room * growth
-            return (room > 0 ? grown : offer, grown)
+        let rows = natural.indices.map { index -> Row in
+            let grown = start[index] + room[index] * growth
+            return (room[index] > 0 ? grown : offers[index], grown)
+        }
+        if let maxSpacing, !rows.isEmpty {
+            // One share for each row, so that some is left below the last one too.
+            let share = (available - total(rows.map(\.height), spacing: spacing)) / CGFloat(rows.count)
+            spacing += min(max(share, 0), max(maxSpacing - spacing, 0))
         }
         return (rows, spacing)
     }

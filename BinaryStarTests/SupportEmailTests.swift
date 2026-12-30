@@ -20,9 +20,10 @@ struct SupportEmailTests {
 
         """
 
-    private func email(_ settings: Settings = Settings(), outputs: [AVAudioSession.Port] = [.bluetoothA2DP], isOn: Bool = false) -> SupportEmail {
+    private func email(_ settings: Settings = Settings(), outputs: [AVAudioSession.Port] = [.bluetoothA2DP], isOn: Bool = false,
+                       systemName: String = "iOS") -> SupportEmail {
         SupportEmail(device: SupportEmail.Device(
-            model: "iPhone18,1", systemVersion: "27.3", appVersion: "1.0.0", appBuild: "1",
+            model: "iPhone18,1", systemName: systemName, systemVersion: "27.3", appVersion: "1.0.0", appBuild: "1",
             outputs: outputs, sampleRate: 48_000, isSpatialAudioOn: isOn, isMonoAudioOn: isOn
         ), settings: settings)
     }
@@ -46,7 +47,7 @@ struct SupportEmailTests {
     @Test func everythingOnIsListed() {
         #expect(email(everythingOn, isOn: true).body == Self.intro + """
             Device: iPhone18,1
-            iOS: 27.3
+            System: iOS 27.3
             App: 1.0.0 (1)
             Output: Bluetooth
             Sample rate: 48000 Hz
@@ -74,7 +75,7 @@ struct SupportEmailTests {
         settings.timerMinutes = 20
         #expect(email(settings).body == Self.intro + """
             Device: iPhone18,1
-            iOS: 27.3
+            System: iOS 27.3
             App: 1.0.0 (1)
             Output: Bluetooth
             Sample rate: 48000 Hz
@@ -90,6 +91,10 @@ struct SupportEmailTests {
             Start bell: Off
             End bell: Off
             """)
+    }
+
+    @Test func theSystemHasItsOwnName() {
+        #expect(email(systemName: "iPadOS").body.contains("\nSystem: iPadOS 27.3\n"))
     }
 
     @Test func aTimerThatIsOffEndsTheList() {
@@ -115,7 +120,7 @@ struct SupportEmailTests {
 
     @Test(arguments: [
         ([.bluetoothA2DP], "Bluetooth"), ([.bluetoothLE], "Bluetooth"), ([.bluetoothHFP], "Bluetooth"),
-        ([.headphones], "Wired headphones"), ([.usbAudio], "USB"), ([.builtInSpeaker], "iPhone speaker"),
+        ([.headphones], "Wired headphones"), ([.usbAudio], "USB"), ([.builtInSpeaker], "Built-in speaker"),
         ([.airPlay], "AirPlay"), ([.carAudio], "Car"), ([.HDMI], AVAudioSession.Port.HDMI.rawValue),
         ([AVAudioSession.Port(rawValue: "Something new")], "Something new"),
         ([.headphones, .airPlay], "Wired headphones, AirPlay"), ([], "None"),

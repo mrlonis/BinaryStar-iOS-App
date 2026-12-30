@@ -6,8 +6,9 @@
 import SwiftUI
 
 struct PlayButton: View {
-    static let regularSize = 72.0
-    static let compactSize = 60.0
+    nonisolated static let largeSize = 84.0
+    nonisolated static let regularSize = 72.0
+    nonisolated static let compactSize = 60.0
 
     let isPlaying: Bool
     let size: Double

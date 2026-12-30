@@ -18,6 +18,8 @@ nonisolated struct SupportEmail {
     struct Device {
         /// Apple's code for it, such as "iPhone18,1".
         var model: String
+        /// Such as "iPadOS".
+        var systemName: String
         var systemVersion: String
         var appVersion: String
         var appBuild: String
@@ -52,7 +54,7 @@ nonisolated struct SupportEmail {
         let outputs = device.outputs.map(Self.name)
         return [
             "Device: \(device.model)",
-            "iOS: \(device.systemVersion)",
+            "System: \(device.systemName) \(device.systemVersion)",
             "App: \(device.appVersion) (\(device.appBuild))",
             "Output: \(outputs.isEmpty ? "None" : outputs.joined(separator: ", "))",
             "Sample rate: \(String(format: "%.0f", device.sampleRate)) Hz",
@@ -91,7 +93,7 @@ nonisolated struct SupportEmail {
         case .bluetoothA2DP, .bluetoothLE, .bluetoothHFP: "Bluetooth"
         case .headphones: "Wired headphones"
         case .usbAudio: "USB"
-        case .builtInSpeaker: "iPhone speaker"
+        case .builtInSpeaker: "Built-in speaker"
         case .airPlay: "AirPlay"
         case .carAudio: "Car"
         default: port.rawValue
