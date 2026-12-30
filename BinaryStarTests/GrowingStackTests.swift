@@ -88,4 +88,61 @@ struct GrowingStackTests {
         }
         #expect(compactCount > 100)
     }
+
+    /// Two rows that shrink from 100 points to 60 and then 40, and one that grows
+    /// from 50 to 150. They need 270 points, 190 with the middle size, or 150.
+    @Test func theMiddleSizeComesBeforeTheSmallest() {
+        func height(filling height: CGFloat) -> CGFloat {
+            let stack = GrowingStack(
+                spacing: 10, maxSpacing: 20, height: height,
+                medium: .init(spacing: 10, extraHeight: 12), compact: .init(spacing: 5, extraHeight: 24)
+            ) {
+                ForEach(0..<2, id: \.self) { _ in
+                    ViewThatFits(in: .vertical) {
+                        Color.clear.frame(height: 100)
+                        Color.clear.frame(height: 60)
+                        Color.clear.frame(height: 40)
+                    }
+                }
+                Color.clear.frame(minHeight: 50, idealHeight: 50, maxHeight: 150)
+            }
+            return UIHostingController(rootView: stack).sizeThatFits(in: CGSize(width: 300, height: 1_000)).height
+        }
+        #expect(height(filling: 500) == 390, "At full size, with the rows further apart")
+        #expect(height(filling: 370) == 370)
+        #expect(height(filling: 379) == 376, "Each row gets a third of the spare height, and the last one keeps it below")
+        #expect(height(filling: 270) == 270, "Only the last row shrinks")
+        #expect(height(filling: 269) == 281, "The middle size, and the last row fills the rest")
+        #expect(height(filling: 178) == 190)
+        #expect(height(filling: 177) == 201, "The smallest size")
+        #expect(height(filling: 100) == 140, "It doesn't fit")
+    }
+
+    /// The same as for a phone, for larger windows and their three sizes.
+    @Test(arguments: [ScreenLayout.column, .sideBySide], [DynamicTypeSize.large, .xxxLarge])
+    func largerWindowsAlwaysTellTheirSizesApart(layout: ScreenLayout, textSize: DynamicTypeSize) {
+        func height(filling height: CGFloat) -> CGFloat {
+            let rows = GrowingStack(
+                spacing: 12, maxSpacing: 28, height: height,
+                medium: .init(spacing: 12, extraHeight: 12), compact: .init(spacing: 8, extraHeight: 24)
+            ) {
+                BeatReadout(beats: Beats([Beat(left: 200, right: 206)]), canBeLarge: true)
+                WaveDisplay(traces: WaveTraces(left: 200, right: 206), isPlaying: false, heights: layout.waveHeights)
+                if layout == .column { ForEach(0..<6, id: \.self) { _ in Color.clear.frame(height: 50) } }
+            }
+            return UIHostingController(rootView: rows.dynamicTypeSize(textSize))
+                .sizeThatFits(in: CGSize(width: 700, height: 10_000)).height
+        }
+        let smallest = height(filling: 0)
+        var fits: [ScreenLayout.Fit] = []
+        for filling in stride(from: smallest - 24, through: smallest + 400, by: 1) {
+            let overflow = height(filling: filling) - filling
+            let fit = layout.fit(overflow: overflow)
+            if fit != fits.last { fits.append(fit) }
+            let expected: Double = switch fit { case .compact: 24; case .regular: 12; case .large: 0 }
+            // The system rounds the total up to a whole pixel.
+            #expect(fit == .large ? overflow < 0.51 : abs(overflow - expected) < 0.51, "\(overflow) at \(filling)")
+        }
+        #expect(fits == [.compact, .regular, .large], "Each size once, in order")
+    }
 }

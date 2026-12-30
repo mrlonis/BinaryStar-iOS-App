@@ -7,6 +7,7 @@
 
 import Foundation
 import Testing
+import UIKit
 import XCUIAutomation
 
 /// A favorite for the app to start with.
@@ -87,6 +88,12 @@ private enum Noise: Int, CaseIterable {
         case .swells: "Ocean swells"
         case .surf: "Ocean surf"
         }
+    }
+}
+
+private extension Trait where Self == ConditionTrait {
+    static var onlyOnAnIPad: Self {
+        .enabled("Only an iPad turns, and has a window this wide") { await UIDevice.current.userInterfaceIdiom == .pad }
     }
 }
 
@@ -284,7 +291,7 @@ struct BinaryStarUITests {
         #expect(play.isHittable && settingsButton.isHittable, "Play and Settings stay in reach")
         #expect(settingsButton.frame.minX > play.frame.maxX && settingsButton.frame.maxX <= app.frame.maxX)
         #expect(abs(settingsButton.frame.midY - play.frame.midY) < 0.6 && settingsButton.frame.height <= play.frame.height + 16)
-        #expect(play.frame.width < 73 && abs(play.frame.midX - app.frame.midX) < 0.6, "Play is where it always is")
+        #expect(play.frame.width < (Self.isPad ? 85 : 73) && abs(play.frame.midX - app.frame.midX) < 0.6, "Play is where it always is")
         #expect(!explanation.isHittable)
         // Waits after each swipe, so the next one doesn't come before the screen has moved.
         var isReachable = false
@@ -375,13 +382,14 @@ struct BinaryStarUITests {
     /// make XCTest's own logging crash the app.
     private func reveal(_ item: XCUIElement) async throws {
         let bar = app.navigationBars.firstMatch.frame
-        let bottom = app.frame.maxY
+        let area = sheetArea
+        let bottom = area.maxY
         for _ in 0..<16 {
             let frame = item.exists ? item.frame : .null
             if frame.minY >= bar.maxY - 1, frame.maxY <= bottom, item.isHittable { return }
             // Along the edge, where there are no controls to move by accident.
             let isAbove = frame.minY < bar.maxY
-            func point(_ y: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: y)) }
+            func point(_ y: Double) -> XCUICoordinate { self.point(0.01, y, in: area) }
             // Held at the end, so that it stops there.
             point(isAbove ? 0.4 : 0.8).press(
                 forDuration: 0.05, thenDragTo: point(isAbove ? 0.75 : 0.45), withVelocity: .default, thenHoldForDuration: 0.2
@@ -633,7 +641,7 @@ struct BinaryStarUITests {
                 let link = app.links[name]
                 try await reveal(link)
                 #expect(link.isHittable && link.label == name)
-                #expect(link.frame.height >= 43.9 && link.frame.width > 0.7 * app.frame.width, "\(link.frame)")
+                #expect(link.frame.height >= 43.9 && link.frame.width > 0.7 * sheetArea.width, "\(link.frame)")
                 #expect(link.frame.minX >= 0 && link.frame.maxX <= app.frame.maxX)
             }
         }
@@ -666,7 +674,10 @@ struct BinaryStarUITests {
     private func expectNoSheetProblems(hasShortcutsButton: Bool = false) throws {
         var issues = try auditIssues()
         if hasShortcutsButton,
-           let index = issues.firstIndex(where: { $0.auditType == .textClipped && $0.element == nil }) {
+           let index = issues.firstIndex(where: {
+               // On an iPad, the audit can name it.
+               $0.auditType == .textClipped && ($0.element == nil || Self.isPad && $0.element?.label == "Binary Star shortcuts")
+           }) {
             issues.remove(at: index)
         }
         let problems = issues
@@ -731,7 +742,10 @@ struct BinaryStarUITests {
         let before = try await screen(wake: minutes > 0, easesIn: false, startsWithBell: minutes > 0)
         let button = timerButton.frame
         // "Off" is so short that its button reaches past its text on both sides.
-        if minutes > 0 { #expect(abs(app.frame.maxX - button.maxX - 24) < 0.01, "In line with the ends of the sliders") }
+        if minutes > 0 {
+            let end = Self.isPad ? app.sliders["Left ear slider"].frame.maxX : app.frame.maxX - 24
+            #expect(abs(end - button.maxX) < 0.01, "In line with the ends of the sliders")
+        }
         let after = try await screen(wake: wake, easesIn: true)
         keepScreenshot("Ease-in, \(minutes) minutes, \(wake ? "Wake" : "Sleep")")
         #expect(timerButton.frame == button)
@@ -975,7 +989,11 @@ struct BinaryStarUITests {
         // The slider's distance from the one above is what it was when this row
         // was plain text: 49 points for the row, plus the space between rows.
         // The iPhone SE and 13 mini use the smaller space with the timer off.
-        let distance = 49.0 + (app.frame.height <= 812 ? 8 : 12)
+        // An iPad spreads the rows out by as much as there's room for, up to 28.
+        let distance = Self.isPad
+            ? noiseSlider.frame.maxY - toneSlider.frame.maxY
+            : 49.0 + (app.frame.height <= 812 ? 8 : 12)
+        #expect((57...77.6).contains(distance))
         let timer = app.buttons["Timer length"].frame
         let playButton = app.buttons["playButton"]
         var playLabel = "Play"
@@ -1265,7 +1283,7 @@ struct BinaryStarUITests {
         #expect(star.isHittable)
         // Frames at a fraction of a point come with tiny rounding errors.
         #expect(star.frame.width >= 43.999 && star.frame.height >= 43.999)
-        #expect(abs(app.frame.maxX - star.frame.maxX - 8) < 1)
+        #expect(abs(app.frame.maxX - star.frame.maxX - Self.buttonMargin) < 1)
     }
 
     @Test func largestTextSizeReachesTheFavorites() async throws {
@@ -1299,8 +1317,22 @@ struct BinaryStarUITests {
         #expect(problems.isEmpty, "\(problems.joined(separator: "\n"))")
     }
 
+    /// Whether an issue is about something that a sheet's card on an iPad covers
+    /// or cuts in two. A phone's sheet has nothing around it.
+    private func isBehindCard(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
+        guard Self.isPad else { return false }
+        // It sees the text of the dimmed screen around the card, which isn't there
+        // for VoiceOver, and can't name it, or a row that the card's edge cuts.
+        guard let element = issue.element else {
+            return [.elementDetection, .textClipped, .contrast].contains(issue.auditType)
+        }
+        let frame = element.frame, area = sheetArea
+        return frame.minY < app.navigationBars.firstMatch.frame.maxY || frame.maxY > area.maxY - 1
+    }
+
     /// Issues with parts of the list that the system draws.
     private func isFalseAlarm(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
+        if isBehindCard(issue) { return true }
         let label = issue.element?.label
         if label == "Edit" || label == "Close" {
             // The system limits how much toolbar text grows.
@@ -1495,7 +1527,7 @@ struct BinaryStarUITests {
         #expect(beat.label == "959.5 hertz, 958.5 hertz, and 957.5 hertz beats, Too far apart for a clear beat")
         keepScreenshot("Longest beats\(largeText ? ", large text" : "")")
         #expect(abs(beat.frame.midX - app.frame.midX) < 1)
-        #expect(abs(layersButton.frame.minX - 8) < 1 && abs(app.frame.maxX - star.frame.maxX - 8) < 1)
+        #expect(abs(layersButton.frame.minX - Self.buttonMargin) < 1 && abs(app.frame.maxX - star.frame.maxX - Self.buttonMargin) < 1)
         #expect(abs(layersButton.frame.midY - star.frame.midY) < 0.6)
         for button in [layersButton, star] {
             // Frames at a fraction of a point come with tiny rounding errors.
@@ -1546,20 +1578,20 @@ struct BinaryStarUITests {
     private func sizesInLayers(_ names: [String]) async throws -> [String: CGSize] {
         var sizes: [String: CGSize] = [:]
         let top = app.navigationBars["Layers"].frame.maxY
+        let area = sheetArea
         // Small steps, so that nothing passes by between two looks.
         for _ in 0..<30 where sizes.count < names.count {
             let screen = try everyElement()
             for name in names where sizes[name] == nil {
                 guard let found = screen.first(where: { $0.identifier == name || $0.label == name }),
-                      found.frame.midY > top, found.frame.midY < app.frame.maxY,
+                      found.frame.midY > top, found.frame.midY < area.maxY,
                       app.descendants(matching: .any)[name].firstMatch.isHittable
                 else { continue }
                 #expect(found.frame.minX >= 0 && found.frame.maxX <= app.frame.maxX, "\(name) fits the width")
                 sizes[name] = found.frame.size
             }
             // Along the edge, where there are no controls to move by accident.
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.8))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.45)))
+            point(0.01, 0.8, in: area).press(forDuration: 0.05, thenDragTo: point(0.01, 0.45, in: area))
             try await Task.sleep(for: .milliseconds(300))
         }
         return sizes
@@ -1591,7 +1623,9 @@ struct BinaryStarUITests {
         for name in texts {
             let before = try #require(usual[name])
             let after = try #require(large[name])
-            #expect(after.height > 1.8 * before.height, "\(name) grows from \(before.height) to \(after.height)")
+            // On an iPad, this button's text still fits on one line.
+            let growth = Self.isPad && name == "Second pair move" ? 1.5 : 1.8
+            #expect(after.height > growth * before.height, "\(name) grows from \(before.height) to \(after.height)")
         }
     }
 
@@ -1814,7 +1848,197 @@ struct BinaryStarUITests {
         #expect(problems.isEmpty, "\(problems.map(\.description).joined(separator: "\n"))")
     }
 
+    // MARK: - iPad
+
+    /// The tests run full screen, where the 11-inch iPad is one column when it's
+    /// upright, and side by side when it's on its side.
+    private static let isPad = UIDevice.current.userInterfaceIdiom == .pad
+
+    /// How far Layers and the star are from the edges.
+    private static let buttonMargin = isPad ? 24.0 : 8
+
+    /// Every test here also turns it back, or the next ones would start sideways.
+    private func turn(sideways: Bool) async throws {
+        XCUIDevice.shared.orientation = sideways ? .landscapeLeft : .portrait
+        guard app.state == .runningForeground else { return }
+        try #require(await eventually(within: 10) { (app.frame.width > app.frame.height) == sideways })
+        try await waitUntilStill(app.buttons["playButton"])
+    }
+
+    private func turnBack() { XCUIDevice.shared.orientation = .portrait }
+
+    /// Launches first, because an iPad that's already on its side can take a moment to turn the app.
+    private func launchOnPad(sideways: Bool, timerMinutes: Int = 0, everythingOn: Bool = false, _ arguments: [String] = []) async throws {
+        try await launch(
+            timerMinutes: timerMinutes, wake: everythingOn, easesIn: everythingOn,
+            startsWithBell: everythingOn, endsWithBell: everythingOn, arguments
+        )
+        let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.size
+        try #require(
+            max(app.frame.width, app.frame.height) == max(screen.width, screen.height)
+                && min(app.frame.width, app.frame.height) == min(screen.width, screen.height),
+            "Make the app's window full screen on this iPad first"
+        )
+        try await turn(sideways: sideways)
+    }
+
+    /// The beat and what's beside and below it.
+    private var mainParts: [XCUIElement] {
+        [beat, layersButton, star, app.images["Left ear, right ear, and combined waves"], app.buttons["playButton"], settingsButton]
+    }
+
+    /// What's in the column or the panel, from the top down.
+    private var controls: [XCUIElement] {
+        ["Left", "Right"].flatMap { ear in
+            ["minus", "readout", "plus"].map { app.buttons["\(ear) ear \($0)"] } + [app.sliders["\(ear) ear slider"]]
+        } + [toneSlider, noiseMenu, noiseSlider, timerButton]
+    }
+
+    @Test(.onlyOnAnIPad, arguments: [false, true], [false, true])
+    func everythingIsInReachOnAnIPad(sideways: Bool, timerOn: Bool) async throws {
+        defer { turnBack() }
+        try await launchOnPad(sideways: sideways, timerMinutes: timerOn ? 10 : 0, everythingOn: timerOn)
+        let hint = app.staticTexts["Use headphones to hear the beat."]
+        let texts = timerOn ? [explanation, hint] : [hint]
+        let elements = mainParts + controls + texts
+        let frames = elements.map(\.frame)
+        for (element, frame) in zip(elements, frames) {
+            #expect(element.isHittable, "\(element)")
+            #expect(app.frame.contains(frame), "\(element) \(frame)")
+        }
+        // Rounded slider ends and the noise menu may touch.
+        for (index, frame) in frames.enumerated() {
+            for (otherIndex, other) in frames.enumerated().dropFirst(index + 1) {
+                let overlap = frame.intersection(other)
+                #expect(overlap.isNull || min(overlap.width, overlap.height) < 1, "\(elements[index]) \(frame) and \(elements[otherIndex]) \(other)")
+            }
+        }
+
+        let slider = app.sliders["Left ear slider"].frame, play = app.buttons["playButton"].frame
+        #expect(abs(play.width - 84) < 0.6, "There's room for the largest one")
+        #expect(abs(play.midX - beat.frame.midX) < 1 && abs(settingsButton.frame.midY - play.midY) < 0.6)
+        #expect(abs(layersButton.frame.minX - 24) < 1 && abs(settingsButton.frame.midX - star.frame.midX) < 0.6)
+        if sideways {
+            #expect(mainParts.allSatisfy { $0.frame.maxX < slider.minX }, "The panel is beside everything else")
+        } else {
+            #expect(slider.width <= 560.1 && abs(slider.midX - app.frame.midX) < 1, "The controls are in a centered column")
+            #expect(frames.suffix(controls.count + texts.count).allSatisfy { $0.maxY <= play.minY })
+            #expect(abs(app.frame.maxX - star.frame.maxX - 24) < 1)
+        }
+
+        // Beside the controls, inside the column's window or the panel.
+        func point(_ y: Double) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: slider.minX - 14, dy: y * app.frame.height))
+        }
+        point(0.6).press(forDuration: 0.05, thenDragTo: point(0.3))
+        try await Task.sleep(for: .seconds(1))
+        #expect(app.sliders["Left ear slider"].frame == slider, "Nothing scrolls")
+        keepScreenshot("iPad \(sideways ? "sideways" : "upright"), timer \(timerOn ? "on" : "off")")
+    }
+
+    @Test(.onlyOnAnIPad) func turningKeepsPlayingWithTheTimerSheetOpen() async throws {
+        defer { turnBack() }
+        try await launchOnPad(sideways: false, timerMinutes: 10)
+        app.buttons["playButton"].tap()
+        let timeLeft = app.staticTexts["Time left"]
+        func seconds() -> Int? {
+            let numbers = timeLeft.label.split { !$0.isNumber }.compactMap { Int($0) }
+            return timeLeft.label.contains("minute") && numbers.count == 2 ? 60 * numbers[0] + numbers[1] : nil
+        }
+        try #require(await eventually(within: 10) { timeLeft.exists && timeLeft.label.hasPrefix("9 minutes, 5") })
+        let before = try #require(seconds())
+        let start = ContinuousClock.now
+        try await openTimerSheet()
+        for sideways in [true, false, true] {
+            try await turn(sideways: sideways)
+            #expect(app.navigationBars["Timer"].exists && tenMinutes.isSelected, "The sheet stays open")
+        }
+        keepScreenshot("iPad sideways, Timer sheet")
+        try await closeSheet()
+        #expect(app.buttons["playButton"].label == "Pause", "It's still playing")
+        let elapsed = Int((ContinuousClock.now - start).components.seconds)
+        let after = try #require(seconds())
+        #expect(abs(before - after - elapsed) <= 3, "\(before) seconds left became \(after) after \(elapsed)")
+    }
+
+    @Test(.onlyOnAnIPad, arguments: [false, true])
+    func turningKeepsAFrequencyThatIsBeingTyped(startsSideways: Bool) async throws {
+        defer { turnBack() }
+        try await launchOnPad(sideways: startsSideways)
+        app.buttons["Right ear readout"].tap()
+        let field = app.alerts.textFields.firstMatch
+        try #require(await eventually { field.exists })
+        field.typeText("432.5")
+        for sideways in [!startsSideways, startsSideways, !startsSideways] {
+            XCUIDevice.shared.orientation = sideways ? .landscapeLeft : .portrait
+            try #require(await eventually(within: 10) { (app.frame.width > app.frame.height) == sideways })
+            try await Task.sleep(for: .seconds(1))
+            #expect(app.alerts["Right ear frequency"].exists && field.value as? String == "432.5")
+        }
+        app.alerts.buttons["Set"].tap()
+        #expect(try await eventually { app.buttons["Right ear readout"].label == "Right ear, 432.5 hertz" })
+    }
+
+    @Test(.onlyOnAnIPad, arguments: [false, true], [0, 10])
+    func anIPadPassesTheAccessibilityAudit(sideways: Bool, minutes: Int) async throws {
+        defer { turnBack() }
+        try await launchOnPad(sideways: sideways, timerMinutes: minutes, everythingOn: minutes > 0)
+        let problems = try await auditProblems()
+        #expect(problems.isEmpty, "\(problems.map(\.description).joined(separator: "\n"))")
+    }
+
+    @Test(.onlyOnAnIPad, arguments: [false, true])
+    func largestTextSizeReachesEverythingOnAnIPad(sideways: Bool) async throws {
+        defer { turnBack() }
+        try await launchOnPad(sideways: sideways, timerMinutes: 10, everythingOn: true, Self.largestTextSize)
+        let play = app.buttons["playButton"].frame
+        #expect(app.buttons["playButton"].isHittable && settingsButton.isHittable && layersButton.isHittable && star.isHittable)
+        #expect(abs(play.midX - app.frame.midX) < 1, "It's one column either way")
+        for element in controls + [explanation, app.staticTexts["Use headphones to hear the beat."]] {
+            var isReached = false
+            for _ in 0..<3 where !isReached { isReached = try await scrollsClearOfPlayButton(element) }
+            #expect(isReached, "\(element)")
+            #expect(element.frame.minX >= 0 && element.frame.maxX <= app.frame.maxX)
+        }
+    }
+
+    /// Sideways is where a sheet has the least height. Tapping beside one closes it.
+    @Test(.onlyOnAnIPad) func sheetsScrollToTheirEndSideways() async throws {
+        defer { turnBack() }
+        // Enough favorites to need scrolling.
+        let favorites = (1...14).map { SavedFavorite(name: "Favorite \($0)", left: 200, right: 206, noise: 0.2, label: "") }
+        try await launch(timerMinutes: 10, extraPairs: Self.differentPairs, favorites: favorites)
+        try await turn(sideways: true)
+        let version = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Version, '")).firstMatch
+        let lastFavorite = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Favorite 14, '")).firstMatch
+        let layersEnd = app.staticTexts["Every pair plays at the same volume. The waves on the main screen show the first pair."]
+        for (title, button, last) in [("Timer", timerButton, healthSwitch), ("Layers", layersButton, layersEnd),
+                                      ("Favorites", star, lastFavorite), ("Settings", settingsButton, version)] {
+            button.tap()
+            let bar = app.navigationBars[title]
+            try #require(await eventually { bar.exists })
+            try await waitUntilStill(bar)
+            #expect(bar.frame.minX > 100 && bar.frame.maxX < app.frame.maxX - 100, "It's a card in the middle")
+            try await reveal(last)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5)).tap()
+            #expect(try await eventually { !bar.exists && button.isHittable }, "\(title) closes")
+        }
+    }
+
     // MARK: - Helpers
+
+    /// The open sheet, less its title. It fills the screen on a phone, and is a card on an iPad.
+    private var sheetArea: CGRect {
+        guard Self.isPad else { return app.frame }
+        let list = app.collectionViews.firstMatch
+        return list.exists ? list.frame : app.frame
+    }
+
+    /// A part of the way across and down an area of the screen.
+    private func point(_ x: Double, _ y: Double, in area: CGRect) -> XCUICoordinate {
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: area.minX + x * area.width, dy: area.minY + y * area.height))
+    }
 
     /// Everything on the screen, from the top down, in a single look.
     private func everyElement() throws -> [any XCUIElementSnapshot] {

@@ -4,7 +4,7 @@
 
 # Binary Star
 
-A calm, simple binaural beats app for iPhone.
+A calm, simple binaural beats app for iPhone and iPad.
 
 </div>
 
@@ -51,7 +51,7 @@ The app shows the usual brainwave name for each beat, such as "Theta · Deep med
 
 ## Privacy
 
-There are no accounts, ads, or analytics, and the app has no networking code. Settings and favorites are stored on your iPhone. Saving to Apple Health is off until you turn it on, and the app only writes Mindful Minutes. It never reads your Health data.
+There are no accounts, ads, or analytics, and the app has no networking code. Settings and favorites are stored on your device. Saving to Apple Health is off until you turn it on, and the app only writes Mindful Minutes. It never reads your Health data.
 
 The [privacy policy](https://mrlonis.github.io/BinaryStar-iOS-App/privacy.html) has the details.
 
@@ -61,12 +61,12 @@ Binary Star supports VoiceOver and Dynamic Type, and the waves stay still when R
 
 ## Build it
 
-You need a Mac with Xcode 27 or later, and an iPhone or simulator with iOS 18 or later. There are no packages to install.
+You need a Mac with Xcode 27 or later, and an iPhone, iPad, or simulator with iOS 18 or iPadOS 18 or later. There are no packages to install.
 
 1. Clone the repo and open `BinaryStar.xcodeproj`.
 2. Choose the **BinaryStar** scheme and a simulator, then press Run.
 
-To run it on your own iPhone, open **Signing & Capabilities** for the BinaryStar target, choose your team, and change the bundle identifier to one of your own.
+To run it on your own iPhone or iPad, open **Signing & Capabilities** for the BinaryStar target, choose your team, and change the bundle identifier to one of your own.
 
 To run the tests, use the commands in [CLAUDE.md](CLAUDE.md). Some tests play real audio or drive the screen, so they can't all run at the same time.
 
